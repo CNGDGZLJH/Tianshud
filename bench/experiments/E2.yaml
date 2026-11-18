@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E2
+title: 上下文
+owner: 安南
+scenario: swe, data
+hypothesis: "引用共享、稳定前缀、换出压缩、缓存亲和逐项降低 token 和费用，不降低成功率"
+metrics: [tokens_prompt, tokens_cached, cost_cny, success]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

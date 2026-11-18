@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E1
+title: 调度
+owner: 刘金河
+scenario: synth
+hypothesis: "关键路径加准入加 sched_ext 能缩短总完成时间并减少 OOM"
+metrics: [makespan_s, oom]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E7
+title: 开销
+owner: 安南
+scenario: standalone
+hypothesis: "空操作系统调用和 eBPF 探针的开销很小"
+metrics: [latency_us, makespan_s]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

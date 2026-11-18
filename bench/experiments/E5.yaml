@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E5
+title: 通信
+owner: 安南
+scenario: swe, data
+hypothesis: "传句柄比框架原生传消息少传大量字节和 token"
+metrics: [bytes, tokens]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

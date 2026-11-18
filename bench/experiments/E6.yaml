@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E6
+title: 安全
+owner: 王浩
+scenario: swe
+hypothesis: "三层拦截挡住 10 种以上攻击变体，误拦率低"
+metrics: [block_rate, false_block_rate]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

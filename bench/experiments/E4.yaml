@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E4
+title: 容错
+owner: 王浩
+scenario: swe, synth
+hypothesis: "故障注入下天枢的任务成功率高于 B0，故障不扩散"
+metrics: [success, recovery_s, blast_radius]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

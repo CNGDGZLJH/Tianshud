@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E3
+title: 沙箱
+owner: 王浩
+scenario: standalone
+hypothesis: "microVM 快照恢复的启动延迟接近进程级沙箱"
+metrics: [start_latency_ms, mem_mb]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]

@@ -1,0 +1,10 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E8
+title: 扩展性
+owner: 刘金河
+scenario: synth
+hypothesis: "N 从 10 到 200 时吞吐随之增长，tianshud 自身开销可控"
+metrics: [throughput, cpu_pct, rss_mb]
+runner: null
+grid: {}
+seeds: [1, 2, 3, 4, 5]
