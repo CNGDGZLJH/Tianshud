@@ -16,7 +16,7 @@ make check    # 应当全部通过
 
 - **Go 1.22 以上**。没有 root 也能装在自己目录下：从 <https://golang.google.cn/dl/> 下载 `go<版本>.linux-amd64.tar.gz`，解压到 `~/.local`，再把 `~/.local/go/bin` 加进 `PATH`；国内下模块设置 `export GOPROXY=https://goproxy.cn,direct`。
 - **Python 3.11 以上**。`make setup` 会建 `.venv`，默认从清华镜像装依赖。
-- 可选：`golangci-lint`（`go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest`），装了以后 `make check` 会顺带跑。
+- `golangci-lint`（2.7 节规定的静态检查）：`make setup` 会用 `go install` 自动装到 `$(go env GOPATH)/bin`，这个目录要在 `PATH` 里。
 
 ## 二、目录归属
 

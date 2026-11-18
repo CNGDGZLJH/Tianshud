@@ -9,6 +9,7 @@ check:
     GOPROXY: https://goproxy.cn,direct
   before_script:
     - apt-get update -qq && apt-get install -y -qq python3 python3-venv make >/dev/null
-    - python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
+    - bash scripts/setup-dev.sh
   script:
-    - make check
+    - make build    # 2.4 节：CI 跑 make build 和 make test
+    - make check    # 2.7 节：gofmt、go vet、golangci-lint、ruff 和全部测试

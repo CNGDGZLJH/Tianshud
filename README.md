@@ -30,11 +30,10 @@ openEuler  cgroup v2 · sched_ext · eBPF LSM 与跟踪点 · Landlock 与 secco
 make setup     # 第一次：建 .venv、装开发依赖和 git 钩子、检查提交签名
 make build     # 编译到 bin/
 make test      # 单元测试（不需要 root）
-make run       # 起模拟模型服务和 tianshud（开发配置，socket 在 run/tianshud.sock）
+make run       # 起模拟模型服务和 tianshud（configs/dev.yaml；第一次会用 sudo 建 /run/tianshu）
 
 # 另开一个终端
-bin/tsctl -sock run/tianshud.sock health
-curl --unix-socket run/tianshud.sock http://x/v1/agents/1    # 现在返回 501
+curl --unix-socket /run/tianshu/tianshud.sock http://x/v1/agents/1    # 现在返回 501
 ```
 
 全部目标见 `make help`。复现实验用 `make bench`（第 9 章，开发中）。

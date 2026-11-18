@@ -19,6 +19,14 @@ ok "Python $(python3 -V | cut -d' ' -f2)"
   --index-url "${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}" -r requirements-dev.txt
 ok ".venv 和开发依赖（pytest、ruff、PyYAML）"
 
+# 2.5 golangci-lint（2.7 节规定的静态检查，make check 必跑）
+if ! command -v golangci-lint >/dev/null; then
+  echo "安装 golangci-lint（go install，装到 $(go env GOPATH)/bin，第一次要一两分钟）……"
+  GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+fi
+command -v golangci-lint >/dev/null || { echo "golangci-lint 装好了，但 $(go env GOPATH)/bin 不在 PATH 里，请加进去"; exit 1; }
+ok "$(golangci-lint --version | head -1)"
+
 # 3. git 钩子：推送前跑 make check
 git config core.hooksPath scripts/hooks
 ok "git 钩子（scripts/hooks/pre-push）"

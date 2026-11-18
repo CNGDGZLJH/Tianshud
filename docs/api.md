@@ -5,16 +5,15 @@
 
 ## 传输
 
-- 监听 Unix socket：正式部署 `/run/tianshu/tianshud.sock`，开发配置 `run/tianshud.sock`；环境变量 `TIANSHU_SOCK` 优先。
+- 监听 Unix socket `/run/tianshu/tianshud.sock`（开发配置 `configs/dev.yaml` 也用它）；环境变量 `TIANSHU_SOCK` 优先。
 - 协议：HTTP 加 JSON；事件流用 SSE。
-- 每个请求都要带 `X-Agent-Id` 头（`/v1/health` 除外）。`tianshud` 用 `SO_PEERCRED` 拿到对端进程号，核对它确实属于这个 Agent 的 cgroup，防止一个 Agent 冒充另一个（“陷入”检查）。
+- 每个请求都要带 `X-Agent-Id` 头。`tianshud` 用 `SO_PEERCRED` 拿到对端进程号，核对它确实属于这个 Agent 的 cgroup，防止一个 Agent 冒充另一个（“陷入”检查）。
 - 错误统一返回 `{"error": "说明", "path": "方法 路径"}`；还没实现的接口返回 **501**。
 
 ## 接口（规划书表 2.1）
 
 | 方法 | 路径 | 作用 | 负责 |
 |---|---|---|---|
-| GET | `/v1/health` | 健康检查，返回 `{"ok": true, "version": ...}` | 刘金河 |
 | POST | `/v1/agents` | 创建 Agent：角色、程序、父 Agent、能力表、资源配额 | 刘金河 |
 | GET | `/v1/agents/{id}` | 读 ACB | 刘金河 |
 | POST | `/v1/agents/{id}/signal` | `suspend`、`resume`、`kill` | 刘金河 |

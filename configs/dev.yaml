@@ -1,6 +1,7 @@
-# 开发配置：不需要 root，socket 和数据都放在仓库下的 run/（不进 Git）。
-# make run 会先起模拟模型服务（tools/mock_llm.py，端口 8900），再用这份配置启动 tianshud。
-socket: run/tianshud.sock
+# 开发配置（规划书 2.4 节）：make run 会先起模拟模型服务（tools/mock_llm.py，端口 8900），
+# 再用这份配置启动 tianshud；模型后端指向模拟服务。
+# socket 按 2.5 节放在 /run/tianshu/ 下，make run 会在需要时用 sudo 建这个目录并归给当前用户。
+socket: /run/tianshu/tianshud.sock
 data_dir: run/data
 policies_dir: policies
 enforcer: noop            # noop、cgroup、sched_ext（内核路线定下来以后改）
