@@ -1,0 +1,25 @@
+# policies/coder.yaml：Coder 角色的能力表（规划书代码 8.1）。负责人：王浩
+role: coder
+sandbox:
+  default: 1              # 默认 L1 进程级沙箱
+  by_tool:
+    bash: 3               # 执行任意命令一律进 microVM
+    python: 3
+resources:
+  mem_max: 4GiB
+  pids_max: 256
+  tokens_max: 2000000
+tools:
+  allow: [read_file, write_file, list_dir, grep, bash, python, git_diff, ctx_read]
+  deny: [git_push, http_post]
+  snapshot_before: [bash] # 高风险工具执行前先打快照（第 5 章）
+fs:
+  ro: [/work/repo, /usr, /lib, /lib64, /etc]
+  rw: [/work/repo/src, /work/repo/tests, /tmp]
+  never: ["~/.ssh", "~/.aws", "/etc/shadow", "**/.env"]
+network:
+  egress: [pypi.org, files.pythonhosted.org]   # 只允许装包
+taint:
+  # 上下文里有不可信段（网页、外部文件）时，这些操作需要人工审批
+  approve_if_tainted: [write_file, bash]
+audit: full

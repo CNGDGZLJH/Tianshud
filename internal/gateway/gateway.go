@@ -1,0 +1,126 @@
+// Package gateway 是模型网关（规划书 4.6、6.6 节）：所有模型调用都经过这里排队，
+// 按后端限流、按优先级出队、KV 准入、缓存亲和，并统计用量。
+//
+// 负责人：安南。
+// 骨架：后端接口和一个 OpenAI 兼容后端（模拟服务、DeepSeek、vLLM 都是这个协议）；
+// 排队、限流、亲和在第 1 周补上。
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Message 是一条对话消息，格式和 OpenAI 的 /v1/chat/completions 一致。
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatRequest 是发给后端的请求。
+type ChatRequest struct {
+	Model       string    `json:"model"`
+	Messages    []Message `json:"messages"`
+	Temperature float64   `json:"temperature"`
+	MaxTokens   int       `json:"max_tokens,omitempty"`
+}
+
+// Usage 是用量。prompt_cache_hit_tokens、prompt_cache_miss_tokens 的字段名和 DeepSeek API 一致。
+type Usage struct {
+	PromptTokens          int64 `json:"prompt_tokens"`
+	CompletionTokens      int64 `json:"completion_tokens"`
+	TotalTokens           int64 `json:"total_tokens"`
+	PromptCacheHitTokens  int64 `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens int64 `json:"prompt_cache_miss_tokens"`
+}
+
+// ChatResponse 是后端的回复（只取我们用到的字段）。
+type ChatResponse struct {
+	ID      string `json:"id"`
+	Choices []struct {
+		Index        int     `json:"index"`
+		FinishReason string  `json:"finish_reason"`
+		Message      Message `json:"message"`
+	} `json:"choices"`
+	Usage Usage `json:"usage"`
+}
+
+// Text 返回第一个候选的正文。
+func (r *ChatResponse) Text() string {
+	if len(r.Choices) == 0 {
+		return ""
+	}
+	return r.Choices[0].Message.Content
+}
+
+// Backend 是模型后端的扩展点。新增一个后端只需要实现这个接口。
+type Backend interface {
+	Name() string
+	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
+}
+
+// OpenAIBackend 调用 OpenAI 兼容的 /chat/completions 接口。
+type OpenAIBackend struct {
+	BackendName string        // 后端名字，例如 mock、deepseek、vllm
+	BaseURL     string        // 例如 http://127.0.0.1:8900/v1
+	APIKey      string        // 为空时不发 Authorization 头；不要写进配置文件，从环境变量读
+	Model       string        // 请求里没写模型时用它
+	Client      *http.Client  // 为空时用一个带超时的默认客户端
+	Timeout     time.Duration // 默认 10 分钟
+}
+
+func (b *OpenAIBackend) Name() string { return b.BackendName }
+
+// Chat 发一次请求。非 2xx 的状态码作为错误返回，带上响应正文的开头便于排查。
+func (b *OpenAIBackend) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	if req.Model == "" {
+		req.Model = b.Model
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: 编码请求: %w", err)
+	}
+	url := strings.TrimRight(b.BaseURL, "/") + "/chat/completions"
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("gateway: 构造请求: %w", err)
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	if b.APIKey != "" {
+		hreq.Header.Set("Authorization", "Bearer "+b.APIKey)
+	}
+	resp, err := b.client().Do(hreq)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: 请求后端 %s: %w", b.BackendName, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: 读后端 %s 的回复: %w", b.BackendName, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("gateway: 后端 %s 返回 %d: %.200s", b.BackendName, resp.StatusCode, data)
+	}
+	var out ChatResponse
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("gateway: 解析后端 %s 的回复: %w", b.BackendName, err)
+	}
+	return &out, nil
+}
+
+func (b *OpenAIBackend) client() *http.Client {
+	if b.Client != nil {
+		return b.Client
+	}
+	t := b.Timeout
+	if t == 0 {
+		t = 10 * time.Minute
+	}
+	return &http.Client{Timeout: t}
+}
