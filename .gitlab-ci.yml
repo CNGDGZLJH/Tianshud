@@ -1,0 +1,14 @@
+# 现在项目没有可用的 Runner，流水线是关着的（见 CONTRIBUTING.md 第七节）。
+# 注册 Runner 并在「设置 → 通用 → 可见性」里打开 CI/CD 以后，这份配置就会生效。
+stages: [check]
+
+check:
+  stage: check
+  image: golang:1.22
+  variables:
+    GOPROXY: https://goproxy.cn,direct
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq python3 python3-venv make >/dev/null
+    - python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
+  script:
+    - make check

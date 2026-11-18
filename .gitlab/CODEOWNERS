@@ -1,0 +1,26 @@
+# 目录负责人。三个人共用一个 GitLab 账号，这里只用来说明归属，不在系统里强制。
+# 格式：路径  负责人（用名字）
+
+/cmd/                    @刘金河
+/internal/api/           @刘金河 @安南 @王浩
+/internal/acb/           @刘金河 @安南 @王浩
+/internal/lifecycle/     @刘金河
+/internal/sched/         @刘金河
+/internal/cgroup/        @刘金河
+/internal/bus/           @刘金河
+/internal/store/         @刘金河
+/internal/config/        @刘金河
+/internal/sandbox/       @王浩
+/internal/policy/        @王浩
+/internal/obs/           @王浩
+/guest/                  @王浩
+/policies/               @王浩
+/internal/ctxmgr/        @安南
+/internal/gateway/       @安南
+/sdk/                    @安南
+/adapters/               @安南
+/scenarios/              @安南
+/bench/                  @安南
+/web/                    @安南
+/bpf/                    @刘金河 @王浩
+/docs/api.md             @刘金河 @安南 @王浩
