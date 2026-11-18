@@ -2,12 +2,12 @@
 // 检查工具调用，并把能力表翻译成沙箱配置；所有拦截和放行都写审计日志。
 //
 // 负责人：王浩。
-// 骨架：能力表的结构照代码 8.1，Checker 只有一个全部放行的实现。负责人可以整体改写。
 package policy
 
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -71,7 +71,21 @@ type Checker interface {
 	CheckTool(agent, role, tool string, args map[string]any) Decision
 }
 
-// AllowAll 全部放行，用于开发阶段，策略引擎做好以后替换掉。
+// CheckTool 按角色能力表检查工具名，显式拒绝优先。
+func (c *Capability) CheckTool(_ string, role, tool string, _ map[string]any) Decision {
+	if c == nil || role == "" || c.Role != role {
+		return Decision{Reason: "角色没有匹配的能力表"}
+	}
+	if slices.Contains(c.Tools.Deny, tool) {
+		return Decision{Reason: "能力表明确禁止此工具"}
+	}
+	if tool == "" || !slices.Contains(c.Tools.Allow, tool) {
+		return Decision{Reason: "工具未列入允许清单"}
+	}
+	return Decision{Allow: true}
+}
+
+// AllowAll 全部放行，仅用于开发和测试。
 type AllowAll struct{}
 
 func (AllowAll) CheckTool(string, string, string, map[string]any) Decision {
