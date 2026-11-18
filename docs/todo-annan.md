@@ -10,7 +10,7 @@
 - [ ] CI：`.gitlab-ci.yml` 已写好，项目没有 Runner，先靠本地 pre-push 钩子把关
 - [ ] 3090 上部署 vLLM，打开前缀缓存，开发机经 SSH 端口转发能访问；配置记进 `docs/env.md`
 - [x] 和陈鹏飞老师确认前言里的事项（结论见 `docs/decisions.md`，2026-11-18）
-- [ ] 定场景一的任务格式（`scenarios/swe/`）
+- [x] 定场景一的任务格式（`scenarios/swe/README.md`），校验脚本 `scenarios/swe/validate.py`
 - [ ] 自己的 openEuler 开发环境装好，`scripts/env-check.sh` 的体检报告贴进 `docs/env.md`
 - [ ] 统筹：督促刘金河 11.20 前定内核路线、冻结接口（表 2.1、ACB）
 
