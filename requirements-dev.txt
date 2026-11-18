@@ -1,0 +1,4 @@
+# 开发依赖，版本锁定（make setup 会装进 .venv）
+pytest==8.3.4
+ruff==0.8.4
+PyYAML==6.0.2

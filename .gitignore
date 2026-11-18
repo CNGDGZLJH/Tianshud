@@ -1,0 +1,43 @@
+# 队内规划书，不进仓库
+天枢_实现规划_*.pdf
+
+# 编译产物与运行时文件
+/bin/
+/run/
+*.test
+*.out
+coverage.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# 实验结果（打包放网盘，不进 Git）
+bench/results/
+results.csv
+
+# 大文件：rootfs、内核、模型、快照
+*.ext4
+*.img
+vmlinux*
+*.snap
+*.safetensors
+*.gguf
+
+# 密钥和本地配置
+.env
+*.pem
+*.key
+configs/local*.yaml
+
+# 编辑器与系统
+.vscode/
+.idea/
+*.swp
+.DS_Store

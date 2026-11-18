@@ -1,0 +1,24 @@
+# 开发配置：不需要 root，socket 和数据都放在仓库下的 run/（不进 Git）。
+# make run 会先起模拟模型服务（tools/mock_llm.py，端口 8900），再用这份配置启动 tianshud。
+socket: run/tianshud.sock
+data_dir: run/data
+policies_dir: policies
+enforcer: noop            # noop、cgroup、sched_ext（内核路线定下来以后改）
+
+gateway:
+  default: mock
+  max_tokens: 0           # 全局 token 上限，0 表示不限；用真模型做实验时一定要设
+  backends:
+    - name: mock          # 模拟模型服务
+      base_url: http://127.0.0.1:8900/v1
+      model: mock
+      max_inflight: 16
+    - name: vllm          # 3090 上的 vLLM，经 SSH 端口转发到本机 8000
+      base_url: http://127.0.0.1:8000/v1
+      model: ""           # 部署以后填模型名
+      max_inflight: 8
+    - name: deepseek
+      base_url: https://api.deepseek.com/v1
+      model: deepseek-chat
+      api_key_env: DEEPSEEK_API_KEY   # 密钥只放环境变量，不写进仓库
+      max_inflight: 8

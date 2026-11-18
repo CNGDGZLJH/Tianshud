@@ -1,0 +1,76 @@
+# 天枢的构建入口。CI 和实验脚本都只调用这些目标（规划书 2.4 节）。
+# 常用：make setup（第一次）、make check（推送前）、make run（本地起服务）
+
+GO      ?= go
+PY      ?= $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
+BIN     := bin
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -X tianshu/internal/version.Version=$(VERSION)
+MOCK_PORT ?= 8900
+
+.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock bench rootfs clean
+
+help:  ## 列出全部目标
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+
+setup:  ## 第一次用：建 .venv、装开发依赖、装 git 钩子、检查签名配置
+	@bash scripts/setup-dev.sh
+
+build: bpf  ## 编译 tianshud、tsctl、tsagent 到 bin/
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/tianshud ./cmd/tsctl ./guest/tsagent
+
+bpf:  ## 生成 eBPF 的 Go 绑定（bpf/ 下还没有程序时跳过）
+	@if ls bpf/*.bpf.c >/dev/null 2>&1; then \
+		command -v clang >/dev/null || { echo "需要 clang 才能编 eBPF"; exit 1; }; \
+		$(GO) generate ./internal/...; \
+	fi
+
+test: gotest pytest  ## 不需要 root 的单元测试
+
+gotest:
+	$(GO) test ./...
+
+pytest:
+	$(PY) -m pytest -q
+
+itest:  ## 需要 root 的集成测试（建 cgroup、起 microVM）
+	@if [ "$$(id -u)" != 0 ]; then echo "itest 需要 root：sudo make itest"; exit 1; fi
+	$(GO) test -tags itest ./...
+
+check: fmt-check vet lint test  ## 推送前的全部检查（pre-push 钩子会跑它）
+
+fmt:  ## 自动格式化 Go 和 Python
+	gofmt -w cmd internal guest
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
+
+fmt-check:
+	@out=$$(gofmt -l cmd internal guest); \
+	if [ -n "$$out" ]; then echo "下面的文件没有 gofmt，运行 make fmt："; echo "$$out"; exit 1; fi
+
+vet:
+	$(GO) vet ./...
+
+lint:
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
+	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
+	else echo "（没有装 golangci-lint，跳过；装法见 CONTRIBUTING.md）"; fi
+
+run: build  ## 起模拟模型服务和 tianshud（开发配置，不需要 root），Ctrl-C 一起退出
+	@mkdir -p run
+	@$(PY) tools/mock_llm.py --port $(MOCK_PORT) & MOCK=$$!; \
+	trap 'kill $$MOCK 2>/dev/null' EXIT INT TERM; \
+	$(BIN)/tianshud -config configs/dev.yaml
+
+mock:  ## 只起模拟模型服务
+	$(PY) tools/mock_llm.py --port $(MOCK_PORT)
+
+bench:  ## 跑第 9 章的实验：make bench 或 make bench EXP=E2
+	$(PY) bench/run.py $(if $(EXP),--exp $(EXP))
+
+rootfs:  ## 构建 microVM 的根文件系统和内核镜像（王浩）
+	@echo "make rootfs 还没有实现（第 5 章，王浩）"; exit 1
+
+clean:  ## 删除编译产物和运行时文件
+	rm -rf $(BIN) run

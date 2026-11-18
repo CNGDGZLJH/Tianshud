@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 推送前跑 make check，不通过就不推。确实需要跳过（比如只改了文档且急着推）：git push --no-verify
+set -e
+cd "$(git rev-parse --show-toplevel)"
+echo "pre-push：运行 make check ……"
+if ! make -s check; then
+  echo "make check 没通过，推送已取消。修好后再推；确实要跳过用 git push --no-verify。" >&2
+  exit 1
+fi

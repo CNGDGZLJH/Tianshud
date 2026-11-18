@@ -1,0 +1,30 @@
+[project]
+name = "tianshu"
+version = "0.0.0.dev0"
+description = "天枢：面向多智能体的操作系统级执行时（Agent Runtime）的 Python SDK"
+requires-python = ">=3.11"
+license = "MulanPSL-2.0"
+dependencies = []   # SDK 只用标准库
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["sdk/python"]
+include = ["tianshu*"]
+
+[tool.pytest.ini_options]
+testpaths = ["sdk/python/tests", "tools/tests", "bench/tests"]
+pythonpath = ["sdk/python"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["bench/results"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "N", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["tianshu"]
