@@ -30,7 +30,7 @@ key=$(git config user.signingkey || true); sign=$(git config commit.gpgsign || t
 if [ "$sign" = true ] && [ -n "$key" ]; then
   ok "提交签名已开启（密钥 $key）"
 else
-  warn "提交签名没有开启。仓库要求所有提交都签名，照 CONTRIBUTING.md 的「提交签名」一节配置："
+  warn "提交签名没有开启。仓库要求所有提交都签名，照 CONTRIBUTING.md 第四节「提交身份与签名」配置："
   echo "      git config user.signingkey <你的密钥指纹>"
   echo "      git config commit.gpgsign true && git config tag.gpgsign true"
 fi
