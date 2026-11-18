@@ -13,10 +13,10 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "需要 
 ok "Python $(python3 -V | cut -d' ' -f2)"
 
 # 2. Python 虚拟环境
-#    国内直连 PyPI 很慢，默认用清华镜像；要换就先 export PIP_INDEX_URL=...
+#    国内直连 PyPI 很慢，默认用华为云镜像（清华镜像在 openEuler 虚拟机里会返回 403）；要换就先 export PIP_INDEX_URL=...
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q --timeout 30 \
-  --index-url "${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}" -r requirements-dev.txt
+  --index-url "${PIP_INDEX_URL:-https://mirrors.huaweicloud.com/repository/pypi/simple}" -r requirements-dev.txt
 ok ".venv 和开发依赖（pytest、ruff、PyYAML）"
 
 # 2.5 golangci-lint（2.7 节规定的静态检查，make check 必跑）

@@ -65,7 +65,8 @@ def check_task(task_dir: Path) -> list[str]:
         shutil.copy(test_file, test_copy)
         if not run_hidden_test(work, test_copy, task["timeout_s"]):
             problems.append("干净的库上隐藏测试没有通过")
-        r = subprocess.run(["patch", "-p1", "-s", "-i", str(diff)], cwd=work, capture_output=True, text=True)
+        # 用 git apply 而不是 patch：openEuler 默认没有装 patch，git 是仓库的必备工具
+        r = subprocess.run(["git", "apply", "-p1", str(diff)], cwd=work, capture_output=True, text=True)
         if r.returncode != 0:
             problems.append(f"bug.diff 打不上：{r.stdout.strip() or r.stderr.strip()}")
         elif run_hidden_test(work, test_copy, task["timeout_s"]):

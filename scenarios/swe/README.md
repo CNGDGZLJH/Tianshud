@@ -11,7 +11,7 @@ scenarios/swe/
 ├── repos/<库名>/          被修的库：一个干净的源码快照（纯 Python、中小型）
 ├── tasks/<任务 ID>/
 │   ├── task.json          任务描述（字段见下表）
-│   ├── bug.diff           注入 bug 的改动，unified diff，路径相对库的根目录（patch -p1）
+│   ├── bug.diff           注入 bug 的改动，unified diff，路径相对库的根目录（`git apply -p1`）
 │   └── hidden_test.py     隐藏测试（pytest）：干净的库上通过，打上 bug.diff 后失败
 ├── validate.py            校验全部任务
 └── tests/                 validate.py 的测试
