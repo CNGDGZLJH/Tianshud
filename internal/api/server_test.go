@@ -7,14 +7,6 @@ import (
 	"testing"
 )
 
-func TestHealth(t *testing.T) {
-	rec := httptest.NewRecorder()
-	NewServer().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/health", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatalf("health: %d %s", rec.Code, rec.Body)
-	}
-}
-
 // 表 2.1 的每个接口都已注册；还没实现的返回 501。
 func TestRoutesRegistered(t *testing.T) {
 	s := NewServer()

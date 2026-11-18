@@ -35,7 +35,7 @@ pytest:
 
 itest:  ## 需要 root 的集成测试（建 cgroup、起 microVM）
 	@if [ "$$(id -u)" != 0 ]; then echo "itest 需要 root：sudo make itest"; exit 1; fi
-	$(GO) test -tags itest ./...
+	$(GO) test ./...
 
 check: fmt-check vet lint test  ## 推送前的全部检查（pre-push 钩子会跑它）
 
@@ -54,11 +54,13 @@ vet:
 lint:
 	$(PY) -m ruff check .
 	$(PY) -m ruff format --check .
-	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
-	else echo "（没有装 golangci-lint，跳过；装法见 CONTRIBUTING.md）"; fi
+	@command -v golangci-lint >/dev/null || { echo "没有找到 golangci-lint，先运行 make setup"; exit 1; }
+	golangci-lint run ./...
 
-run: build  ## 起模拟模型服务和 tianshud（开发配置，不需要 root），Ctrl-C 一起退出
+run: build  ## 起模拟模型服务和 tianshud（configs/dev.yaml），Ctrl-C 一起退出
 	@mkdir -p run
+	@[ -w /run/tianshu ] || { echo "建 /run/tianshu（需要 sudo，只建一次，重启后要重建）"; \
+		sudo install -d -m 0755 -o "$$(id -u)" -g "$$(id -g)" /run/tianshu; }
 	@$(PY) tools/mock_llm.py --port $(MOCK_PORT) & MOCK=$$!; \
 	trap 'kill $$MOCK 2>/dev/null' EXIT INT TERM; \
 	$(BIN)/tianshud -config configs/dev.yaml

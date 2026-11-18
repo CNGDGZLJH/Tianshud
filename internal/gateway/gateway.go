@@ -99,7 +99,7 @@ func (b *OpenAIBackend) Chat(ctx context.Context, req ChatRequest) (*ChatRespons
 	if err != nil {
 		return nil, fmt.Errorf("gateway: 请求后端 %s: %w", b.BackendName, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: 读后端 %s 的回复: %w", b.BackendName, err)

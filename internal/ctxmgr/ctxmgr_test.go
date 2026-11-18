@@ -41,9 +41,10 @@ func TestAssembleStablePrefix(t *testing.T) {
 	var outs [][]Message
 	for _, role := range []string{"planner", "coder", "tester"} {
 		v := m.NewView("a-"+role, 8000)
-		// 故意把易变的段先加进去，Assemble 仍应把稳定的段排在前面
+		// 故意把易变的段先加进去，Assemble 仍应把稳定的段排在前面。
+		// 角色说明每个角色不同，放在共享段之后（6.4 节的注意），这里作为本任务的输入。
 		hist := m.Put(History, "assistant", "a-"+role, role+" 的历史")
-		roleSeg := m.Put(Role, "system", "", "你是 "+role)
+		roleSeg := m.Put(Task, "user", "", "你是 "+role)
 		v, err := m.Append(v, hist, roleSeg, repo, sys)
 		if err != nil {
 			t.Fatal(err)

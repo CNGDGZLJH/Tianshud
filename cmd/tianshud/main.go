@@ -46,7 +46,7 @@ func run(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(cfg.Socket)
+	defer func() { _ = os.Remove(cfg.Socket) }() // 退出时清理 socket，失败也无妨
 
 	srv := &http.Server{Handler: api.NewServer(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -78,7 +78,7 @@ func listen(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("建 socket 目录: %w", err)
 	}
 	if c, err := net.Dial("unix", path); err == nil {
-		c.Close()
+		_ = c.Close()
 		return nil, fmt.Errorf("%s 上已经有 tianshud 在运行", path)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

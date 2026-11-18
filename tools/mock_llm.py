@@ -4,7 +4,7 @@
 并模拟前缀缓存：同一前缀第二次出现时，预填充只算未命中的部分。
 返回的 usage 里带 prompt_cache_hit_tokens、prompt_cache_miss_tokens，字段名和 DeepSeek API 一致。
 
-用法：python3 tools/mock_llm.py --port 8900 --script tools/mock_scripts/coder.json
+用法：python3 mock_llm.py --port 8900 --script scripts/coder.json（在 tools/ 下运行）
       加 --no-delay 不模拟延迟（单元测试用）。
 
 负责人：安南。

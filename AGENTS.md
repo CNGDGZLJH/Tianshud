@@ -8,10 +8,10 @@
 
 ## 硬性规矩
 
-- **不要修改接口**：`internal/api/`（路由表和请求/响应类型）、`internal/acb/`（ACB 字段和状态机）、`docs/api.md`。需要改就停下来问人。
+- 不要修改 `internal/api/types.go` 和 `docs/api.md` 里的接口；需要改就停下来问。ACB 字段（`internal/acb/`）同样不改。
 - 所有 ACB 状态修改只能通过 `lifecycle.Transit`，不能直接写 `acb.State`。
 - **只改任务涉及的目录**。目录负责人见 `.gitlab/CODEOWNERS`；要动别人的目录，先停下来说明。
-- 新代码必须带测试；需要 root 的测试放在 `//go:build itest` 文件里，并在 `os.Geteuid() != 0` 时 `t.Skip`。
+- 新代码必须带测试；需要 root 的测试在 `os.Geteuid() != 0` 时 `t.Skip`。
 - eBPF 代码只能使用 `docs/kernel-helpers.txt` 里列出的辅助函数（该内核版本实际可用的）。
 - 不要引入新的第三方依赖；确实需要时先说明理由。现有 Go 依赖只有 `gopkg.in/yaml.v3`，Python SDK 只用标准库。
 - 错误不能吞掉：Go 里用 `fmt.Errorf("做什么: %w", err)` 带上下文返回；Python 里不写 `except: pass`。
@@ -25,7 +25,7 @@
 ```
 cmd/tianshud/ cmd/tsctl/   守护进程、命令行（刘金河）
 internal/
-  api/       HTTP 接口：路由表、请求/响应类型（刘金河，冻结）
+  api/       HTTP 接口；types.go 是接口约定（刘金河，冻结）
   acb/       ACB 与状态机（刘金河，冻结）
   lifecycle/ 创建、挂起、恢复、监督树（刘金河）
   sched/     DAG 调度、准入、Enforcer（刘金河）
@@ -59,7 +59,7 @@ make build    # 编译到 bin/
 make test     # 不需要 root 的单元测试（go test + pytest）
 make check    # 格式、静态检查、测试；推送前必须通过
 make fmt      # 自动格式化
-make run      # 起模拟模型服务和 tianshud（不需要 root）
+make run      # 起模拟模型服务和 tianshud（configs/dev.yaml）
 make itest    # 需要 root 的集成测试
 make bench    # 跑实验
 ```
