@@ -44,6 +44,10 @@ type ACB struct {
 	Policy  string `json:"policy"`   // 能力表名字（第 8 章）
 	Mailbox string `json:"mailbox"`  // 信箱 ID（第 7 章）
 
+	// Cmdline 是 Spawn 用的 argv（第 1 周新增字段，只增不改符合冻结规则，
+	// supervisor 重启与 3.6 崩溃恢复都依赖它；11.20 冻结时报备）。
+	Cmdline []string `json:"cmdline,omitempty"`
+
 	// 统计与容错
 	Usage      Usage  `json:"usage"`
 	Step       int    `json:"step"`        // 已完成的步数，检查点按步编号
@@ -81,8 +85,11 @@ type Usage struct {
 
 // transitions 列出全部合法转换，其余一律拒绝并记日志。
 var transitions = map[State][]State{
-	New:       {Ready, Exited},
-	Ready:     {Thinking, Suspended, Exited},
+	New: {Ready, Exited},
+	// READY→FAILED：规划书图 3.1 缺边——进程还没进 THINKING 就崩溃是
+	// 第 1 周最常见的失败形态（sleep/false/工具启动失败），实测 itest
+	// 因此卡死（watch 标 FAILED 被拒）。11.20 冻结时报备。
+	Ready:     {Thinking, Suspended, Failed, Exited},
 	Thinking:  {Acting, Waiting, Ready, Failed, Exited},
 	Acting:    {Thinking, Failed},
 	Waiting:   {Ready, Suspended, Failed, Exited},
