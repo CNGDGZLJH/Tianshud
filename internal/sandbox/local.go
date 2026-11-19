@@ -17,6 +17,9 @@ func (LocalRunner) Level() Level { return L0 }
 
 // Run 执行命令，超时后杀掉进程。命令本身的非零退出码不算错误，记在 Result.ExitCode 里。
 func (LocalRunner) Run(ctx context.Context, s Spec) (Result, error) {
+	if s.Level != L0 {
+		return Result{}, fmt.Errorf("sandbox: 本地执行器仅支持 L0，请求为 L%d", s.Level)
+	}
 	if len(s.Cmd) == 0 {
 		return Result{}, errors.New("sandbox: 命令为空")
 	}
