@@ -23,6 +23,7 @@ const (
 
 // Spec 描述一次在沙箱里执行的命令（一次工具调用）。
 type Spec struct {
+	Agent   string        `json:"-"` // 由执行入口填写，不从工具参数读取
 	Level   Level         `json:"level"`
 	Cmd     []string      `json:"cmd"`     // 命令和参数
 	Dir     string        `json:"dir"`     // 工作目录

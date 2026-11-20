@@ -55,7 +55,7 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 	if err != nil {
 		return sandbox.Result{}, fmt.Errorf("policy: 构造 %s 命令: %w", tool, err)
 	}
-	spec.Level, spec.Policy = sandbox.Level(level), c.Role
+	spec.Agent, spec.Level, spec.Policy = agent, sandbox.Level(level), c.Role
 	res, err := r.Run(ctx, spec)
 	if err != nil {
 		return res, fmt.Errorf("policy: 在 L%d 执行 %s: %w", level, tool, err)
