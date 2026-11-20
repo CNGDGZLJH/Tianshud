@@ -45,7 +45,7 @@ func TestExecutorRunTool(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/%s/L%d", tc.role, tc.tool, tc.level), func(t *testing.T) {
 			r := &recordingRunner{level: tc.level}
 			built := 0
-			build := func(args map[string]any) (sandbox.Spec, error) {
+			build := func(_ *Capability, args map[string]any) (sandbox.Spec, error) {
 				built++
 				return sandbox.Spec{Policy: "wrong", Cmd: []string{"fixed-tool", args["path"].(string)}}, nil
 			}
@@ -82,7 +82,7 @@ func TestExecutorInvalidLevel(t *testing.T) {
 		p.roles["coder"].Sandbox.Default = level
 		r := &recordingRunner{level: sandbox.Level(level)}
 		x := Executor{Policies: p, Runners: []sandbox.Runner{r}, Tools: map[string]ToolBuilder{
-			"read_file": func(map[string]any) (sandbox.Spec, error) {
+			"read_file": func(*Capability, map[string]any) (sandbox.Spec, error) {
 				t.Fatal("无效级别不能构造命令")
 				return sandbox.Spec{}, nil
 			},
@@ -103,7 +103,7 @@ func TestExecutorPropagatesErrorsWithoutRetry(t *testing.T) {
 	l0, l1 := &recordingRunner{}, &recordingRunner{level: sandbox.L1, err: cause}
 	x := Executor{Policies: p, Runners: []sandbox.Runner{l0, l1}, Tools: map[string]ToolBuilder{}}
 	for _, failBuild := range []bool{true, false} {
-		x.Tools["read_file"] = func(map[string]any) (sandbox.Spec, error) {
+		x.Tools["read_file"] = func(*Capability, map[string]any) (sandbox.Spec, error) {
 			if failBuild {
 				return sandbox.Spec{}, cause
 			}

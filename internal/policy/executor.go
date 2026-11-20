@@ -15,7 +15,7 @@ var (
 )
 
 // ToolBuilder 由服务端按工具名注册，负责校验不可信参数并构造命令。
-type ToolBuilder func(args map[string]any) (sandbox.Spec, error)
+type ToolBuilder func(c *Capability, args map[string]any) (sandbox.Spec, error)
 
 // Executor 的能力表、工具及执行器均由守护进程提供，不接受请求方指定。
 type Executor struct {
@@ -51,7 +51,7 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 	if build == nil {
 		return sandbox.Result{}, fmt.Errorf("%w: 未注册工具 %s", ErrToolUnavailable, tool)
 	}
-	spec, err := build(args)
+	spec, err := build(c, args)
 	if err != nil {
 		return sandbox.Result{}, fmt.Errorf("policy: 构造 %s 命令: %w", tool, err)
 	}
