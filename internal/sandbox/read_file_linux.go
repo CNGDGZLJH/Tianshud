@@ -43,17 +43,24 @@ func (r ReadFileRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// 只挂载固定读取程序、系统运行库和本次输入；不挂载仓库、宿主 /proc 或用户目录。
+	// 通过已分配的句柄取得独立读位置，沙箱只能从标准输入读取这个文件。
+	input, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		return Result{}, fmt.Errorf("sandbox: 打开已分配的只读输入: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", "--unshare-all", "--unshare-user",
 		"--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
 		"--ro-bind", "/usr/bin/head", "/head", "--ro-bind-try", "/lib", "/lib",
-		"--ro-bind-try", "/lib64", "/lib64", "--ro-bind-fd", "3", "/input",
-		"--remount-ro", "/", "--", "/head", "-c", strconv.Itoa(maxReadBytes+1), "/input")
+		"--ro-bind-try", "/lib64", "/lib64", "--remount-ro", "/",
+		"--", "/head", "-c", strconv.Itoa(maxReadBytes+1))
 	cmd.Env = []string{}
-	cmd.ExtraFiles = []*os.File{f}
+	cmd.Stdin = input
 	cmd.WaitDelay = time.Second
 	start := time.Now()
 	out, err := cmd.Output()
+	if closeErr := input.Close(); closeErr != nil {
+		return Result{}, fmt.Errorf("sandbox: 关闭本次读取句柄: %w", closeErr)
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return Result{ExitCode: -1, TimedOut: true, Duration: time.Since(start)}, nil
 	}

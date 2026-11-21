@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,6 +30,16 @@ func TestReadFileL1(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = f.Close() })
+		if _, err := f.Seek(0, io.SeekEnd); err != nil {
+			t.Fatal(err)
+		}
+		// 分配后替换同名文件，执行器仍应独立地从原句柄开头读取。
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("替换后的文件"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		return f
 	}
 	first, second := input("第一份\n"), input("第二份\n")
@@ -44,6 +55,9 @@ func TestReadFileL1(t *testing.T) {
 		if err != nil || res.ExitCode != 0 || string(res.Stdout) != tc.want {
 			t.Fatalf("Agent %s：结果 %+v，错误 %v", tc.agent, res, err)
 		}
+	}
+	if off, err := first.Seek(0, io.SeekCurrent); err != nil || off != int64(len("第一份\n")) {
+		t.Fatalf("读取改变了分配方的文件位置：%d, %v", off, err)
 	}
 	if res, err := read("a", ".env"); !errors.Is(err, ErrToolDenied) || len(res.Stdout) != 0 {
 		t.Fatalf("即使已分配也不能读取禁止文件：%+v, %v", res, err)
