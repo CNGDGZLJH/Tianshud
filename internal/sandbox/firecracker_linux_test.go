@@ -1,0 +1,115 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func firecrackerFixture(t *testing.T) (bin, dir string) {
+	t.Helper()
+	bin, kernel := os.Getenv("TIANSHU_TEST_FIRECRACKER"), os.Getenv("TIANSHU_TEST_KERNEL")
+	if bin == "" && kernel == "" {
+		t.Skip("设置 TIANSHU_TEST_FIRECRACKER 和 TIANSHU_TEST_KERNEL 以运行真实 microVM")
+	}
+	if !filepath.IsAbs(bin) || !filepath.IsAbs(kernel) {
+		t.Fatal("测试需要 Firecracker 和 guest 内核的绝对路径")
+	}
+	dir = t.TempDir()
+	root := filepath.Join(dir, "root")
+	if err := os.MkdirAll(filepath.Join(root, "dev"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(root, "init"), "./testdata/bootprobe")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("构建 guest: %v\n%s", err, out)
+	}
+	disk := filepath.Join(dir, "root.ext4")
+	if out, err := exec.Command("mke2fs", "-q", "-t", "ext4", "-d", root, disk, "16M").CombinedOutput(); err != nil {
+		t.Fatalf("创建测试盘: %v\n%s", err, out)
+	}
+	config := map[string]any{
+		"boot-source":    map[string]any{"kernel_image_path": kernel, "boot_args": "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro init=/init"},
+		"drives":         []map[string]any{{"drive_id": "root", "path_on_host": disk, "is_root_device": true, "is_read_only": true}},
+		"machine-config": map[string]int{"vcpu_count": 1, "mem_size_mib": 128},
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "boot.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return bin, dir
+}
+
+func launchTestVM(t *testing.T, bin, dir, name string, args ...string) (string, func()) {
+	t.Helper()
+	log := filepath.Join(dir, name+".log")
+	f, err := os.Create(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	cmd := exec.CommandContext(ctx, bin, append([]string{"--api-sock", name + ".sock"}, args...)...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, f, f
+	err = cmd.Start()
+	closeErr := f.Close()
+	if err != nil {
+		cancel()
+		t.Fatalf("启动 VMM: %v", errors.Join(err, closeErr))
+	}
+	stop := sync.OnceFunc(func() {
+		cancel()
+		if err := cmd.Wait(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != -1 {
+				t.Errorf("VMM 退出: %v", err)
+			}
+		}
+	})
+	t.Cleanup(stop)
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	return log, stop
+}
+
+func waitHeartbeat(t *testing.T, log string, after int) (string, int) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 3 && fields[0] == "TIANSHU_GUEST" {
+				if n, err := strconv.Atoi(fields[2]); err == nil && n > after {
+					return fields[1], n
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待 guest 串口超时：\n%s", data)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestFirecrackerColdBoot(t *testing.T) {
+	bin, dir := firecrackerFixture(t)
+	log, _ := launchTestVM(t, bin, dir, "cold", "--config-file", "boot.json")
+	boot, n := waitHeartbeat(t, log, 0)
+	t.Logf("guest 已启动：%s，计数 %d", boot, n)
+}

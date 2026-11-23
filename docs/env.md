@@ -36,6 +36,13 @@ TIANSHU_TEST_BWRAP=1 make check
 TIANSHU_TEST_BWRAP=1 go test -race -count=1 ./internal/policy ./internal/sandbox
 ```
 
+### 11 月 23 日补验 M0 虚拟化
+
+这台 Intel 主机启动 Ubuntu WSL 后，共享内核加载 `kvm_intel`，openEuler 随后可见
+`/dev/kvm`。仅给本次普通用户进程附加设备组，实测 KVM API 12、成功创建 VM。
+Firecracker v1.18.0 以 1 vCPU、128 MiB 内存和只读 ext4 启动 Linux 6.1.155，
+guest 的 PID 1 通过串口输出了启动标识和计数。见[本机复验步骤](../internal/sandbox/README.md#firecracker-实机验收)。
+
 ## 实验室物理机
 
 （待填：型号、CPU、内存、openEuler 版本、内核版本）

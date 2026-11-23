@@ -28,3 +28,31 @@ TIANSHU_TEST_BWRAP=1 go test -count=1 -v ./internal/policy -run '^TestReadFileL1
 
 看到 `--- PASS: TestReadFileL1` 才表示这台机器的真实读取成功；
 普通单元测试中该用例默认跳过。
+
+## Firecracker 实机验收
+
+x86_64 Linux 主机需要 KVM、Go、`mke2fs`，并由运行测试的用户访问 `/dev/kvm`。
+测试从仓库源码构建 guest 的 PID 1，在临时目录创建只读测试盘，等串口中的计数确认 guest 已经运行。
+本机 openEuler 用户目录已备好以下资产：
+
+| 文件 | 官方来源 | 本次使用的 SHA-256 |
+| --- | --- | --- |
+| Firecracker 发布压缩包 | [v1.18.0 x86_64](https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz) | `1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd` |
+| guest 内核 | [CI vmlinux-6.1.155](https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155) | `e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2` |
+
+本机从 PowerShell 启动 Ubuntu 使 WSL 加载 KVM，再在 openEuler 中打开仅本次附加设备组的普通用户 shell：
+
+```powershell
+wsl -d Ubuntu -- bash -c 'for i in {1..20}; do test -c /dev/kvm && exit 0; sleep 0.2; done; exit 1'
+wsl -d TianShu-openEuler-2403SP3 -u root -- sh -c 'set -eu; test -c /dev/kvm; g=$(stat -c %g /dev/kvm); test "$g" -ne 0; exec setpriv --reuid=tianshu --regid=tianshu --groups="$g" --no-new-privs --reset-env /bin/bash -l'
+```
+
+在这个 shell 中运行：
+
+```bash
+cd ~/tianshu
+assets="$HOME/.local/share/tianshu/firecracker-v1.18.0"
+export TIANSHU_TEST_FIRECRACKER="$assets/firecracker-v1.18.0-x86_64"
+export TIANSHU_TEST_KERNEL="$assets/vmlinux-6.1.155"
+go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
+```
