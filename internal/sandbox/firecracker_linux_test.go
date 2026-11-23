@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,4 +113,49 @@ func TestFirecrackerColdBoot(t *testing.T) {
 	log, _ := launchTestVM(t, bin, dir, "cold", "--config-file", "boot.json")
 	boot, n := waitHeartbeat(t, log, 0)
 	t.Logf("guest 已启动：%s，计数 %d", boot, n)
+}
+
+func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
+	bin, dir := firecrackerFixture(t)
+	log, stop := launchTestVM(t, bin, dir, "source", "--config-file", "boot.json")
+	boot, before := waitHeartbeat(t, log, 1)
+	source := FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := source.Pause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := source.SavePaused(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitHeartbeat(t, log, before)
+	stop()
+
+	restoredLog, _ := launchTestVM(t, bin, dir, "target")
+	target := FirecrackerAPI{Socket: filepath.Join(dir, "target.sock")}
+	for {
+		c, err := net.DialTimeout("unix", target.Socket, 100*time.Millisecond)
+		if err == nil {
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("等待新 VMM 的套接字: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := target.Restore(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	resumedBoot, after := waitHeartbeat(t, restoredLog, before)
+	if resumedBoot != boot {
+		t.Fatalf("恢复后 guest 启动标识变化：%s -> %s", boot, resumedBoot)
+	}
+	t.Logf("同一 guest %s 在新 VMM 中继续计数：%d -> %d", boot, before, after)
 }

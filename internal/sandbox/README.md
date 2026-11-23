@@ -56,3 +56,11 @@ export TIANSHU_TEST_FIRECRACKER="$assets/firecracker-v1.18.0-x86_64"
 export TIANSHU_TEST_KERNEL="$assets/vmlinux-6.1.155"
 go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
 ```
+
+`TestFirecrackerSnapshotRoundTrip` 在收到串口计数后暂停 guest，保存完整快照，
+确认原 VM 能继续运行，再结束原 VMM。新 VMM 加载快照后，测试核对同一启动标识与递增计数。
+快照只保存设备状态与内存，恢复期间须保留同一路径下的外部磁盘。本用例的磁盘为只读。
+
+守护进程接入时，由 VM 所有者串行调用 `Pause`、`SavePaused`、`Resume`。
+保存失败时，调用方仍负责恢复或关闭已暂停的 VM。只有服务端创建和保管的快照目录才可传给 `Restore`。
+接口依据为 [Firecracker v1.18.0 的快照文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/snapshotting/snapshot-support.md)。
