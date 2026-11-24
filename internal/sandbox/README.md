@@ -64,3 +64,15 @@ go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
 守护进程接入时，由 VM 所有者串行调用 `Pause`、`SavePaused`、`Resume`。
 保存失败时，调用方仍负责恢复或关闭已暂停的 VM。只有服务端创建和保管的快照目录才可传给 `Restore`。
 接口依据为 [Firecracker v1.18.0 的快照文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/snapshotting/snapshot-support.md)。
+
+### 确认 guest 代理就绪
+
+在 Linux amd64 或 arm64 guest 内启动 `tsagent`。它在 vsock 端口 10789 监听，
+向来自宿主 CID 2 的连接发送协议标识和构建版本。宿主调用
+`sandbox.GuestVersion(ctx, udsPath)`，其中绝对路径取自服务端为这台 VM 配置的 vsock 设备。
+该方法每次新建连接，一次探测最多等待 3 秒，并响应调用方取消。
+
+恢复到另一 VMM 时，`RestoreWithVSock(ctx, snapshotDir, newUDSPath)` 可指定新实例专用的套接字。
+恢复成功后，用新路径重新探测代理。上述冷启动与恢复测试会构建真实的 `tsagent`，
+并核对从两个套接字返回的构建版本。工具请求与执行结果的传输留待后续接入。
+宿主握手及恢复字段见 [Firecracker v1.18.0 vsock 文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/vsock.md)。

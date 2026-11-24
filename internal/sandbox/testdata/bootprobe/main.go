@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 )
@@ -17,6 +18,16 @@ func main() {
 		panic(err)
 	}
 	boot := time.Now().UnixNano()
+	agent := exec.Command("/tsagent")
+	agent.Stderr = serial
+	if err := agent.Start(); err != nil {
+		panic(err)
+	}
+	go func() {
+		if err := agent.Wait(); err != nil {
+			fmt.Fprintf(serial, "tsagent 退出：%v\n", err)
+		}
+	}()
 	for n := 1; ; n++ {
 		if _, err := fmt.Fprintf(serial, "TIANSHU_GUEST %d %d\n", boot, n); err != nil {
 			panic(err)

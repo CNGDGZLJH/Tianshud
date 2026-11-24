@@ -34,6 +34,11 @@ func firecrackerFixture(t *testing.T) (bin, dir string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("构建 guest: %v\n%s", err, out)
 	}
+	agent := exec.Command("go", "build", "-trimpath", "-ldflags", "-X tianshu/internal/version.Version=vsock-test-build", "-o", filepath.Join(root, "tsagent"), "../../guest/tsagent")
+	agent.Env = build.Env
+	if out, err := agent.CombinedOutput(); err != nil {
+		t.Fatalf("构建 tsagent: %v\n%s", err, out)
+	}
 	disk := filepath.Join(dir, "root.ext4")
 	if out, err := exec.Command("mke2fs", "-q", "-t", "ext4", "-d", root, disk, "16M").CombinedOutput(); err != nil {
 		t.Fatalf("创建测试盘: %v\n%s", err, out)
@@ -42,6 +47,7 @@ func firecrackerFixture(t *testing.T) (bin, dir string) {
 		"boot-source":    map[string]any{"kernel_image_path": kernel, "boot_args": "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro init=/init"},
 		"drives":         []map[string]any{{"drive_id": "root", "path_on_host": disk, "is_root_device": true, "is_read_only": true}},
 		"machine-config": map[string]int{"vcpu_count": 1, "mem_size_mib": 128},
+		"vsock":          map[string]any{"guest_cid": 3, "uds_path": "guest.sock"},
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
@@ -108,17 +114,40 @@ func waitHeartbeat(t *testing.T, log string, after int) (string, int) {
 	}
 }
 
+func requireGuestVersion(t *testing.T, socket, log string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		v, err := GuestVersion(ctx, socket)
+		if err == nil {
+			if v != "vsock-test-build" {
+				t.Fatalf("tsagent 构建版本 %q", v)
+			}
+			t.Logf("从 %s 读到 tsagent 版本 %s", filepath.Base(socket), v)
+			return
+		}
+		if ctx.Err() != nil {
+			data, readErr := os.ReadFile(log)
+			t.Fatalf("tsagent 握手: %v，串口日志 (%v):\n%s", err, readErr, data)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func TestFirecrackerColdBoot(t *testing.T) {
 	bin, dir := firecrackerFixture(t)
 	log, _ := launchTestVM(t, bin, dir, "cold", "--config-file", "boot.json")
 	boot, n := waitHeartbeat(t, log, 0)
 	t.Logf("guest 已启动：%s，计数 %d", boot, n)
+	requireGuestVersion(t, filepath.Join(dir, "guest.sock"), log)
 }
 
 func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 	bin, dir := firecrackerFixture(t)
 	log, stop := launchTestVM(t, bin, dir, "source", "--config-file", "boot.json")
 	boot, before := waitHeartbeat(t, log, 1)
+	requireGuestVersion(t, filepath.Join(dir, "guest.sock"), log)
 	source := FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -150,12 +179,14 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := target.Restore(ctx, snapshot); err != nil {
+	targetVSock := filepath.Join(dir, "restored.sock")
+	if err := target.RestoreWithVSock(ctx, snapshot, targetVSock); err != nil {
 		t.Fatal(err)
 	}
 	resumedBoot, after := waitHeartbeat(t, restoredLog, before)
 	if resumedBoot != boot {
 		t.Fatalf("恢复后 guest 启动标识变化：%s -> %s", boot, resumedBoot)
 	}
+	requireGuestVersion(t, targetVSock, restoredLog)
 	t.Logf("同一 guest %s 在新 VMM 中继续计数：%d -> %d", boot, before, after)
 }

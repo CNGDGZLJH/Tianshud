@@ -51,14 +51,30 @@ func (vm FirecrackerAPI) SavePaused(ctx context.Context, parent string) (string,
 
 // Restore 在尚未启动 guest 的 VMM 内加载本服务产生的可信快照并继续执行。
 func (vm FirecrackerAPI) Restore(ctx context.Context, dir string) error {
+	return vm.restore(ctx, dir, "")
+}
+
+// RestoreWithVSock 在新 VMM 中为快照里的 vsock 设备指定独立的宿主套接字。
+func (vm FirecrackerAPI) RestoreWithVSock(ctx context.Context, dir, socket string) error {
+	if !filepath.IsAbs(socket) {
+		return errors.New("sandbox: 恢复用的 vsock 需要绝对路径")
+	}
+	return vm.restore(ctx, dir, socket)
+}
+
+func (vm FirecrackerAPI) restore(ctx context.Context, dir, socket string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("sandbox: 快照目录需要绝对路径")
 	}
-	return vm.request(ctx, http.MethodPut, "/snapshot/load", map[string]any{
+	body := map[string]any{
 		"snapshot_path": filepath.Join(dir, "state"),
 		"mem_backend":   map[string]string{"backend_type": "File", "backend_path": filepath.Join(dir, "memory")},
 		"resume_vm":     true,
-	})
+	}
+	if socket != "" {
+		body["vsock_override"] = map[string]string{"uds_path": socket}
+	}
+	return vm.request(ctx, http.MethodPut, "/snapshot/load", body)
 }
 
 func (vm FirecrackerAPI) request(ctx context.Context, method, path string, body any) error {
