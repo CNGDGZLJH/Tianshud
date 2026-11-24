@@ -2,7 +2,6 @@
 // 在虚拟机里执行并返回结果（规划书第 5 章）。
 //
 // 负责人：王浩。
-// 骨架：现在只打印版本，负责人可以整体改写。
 package main
 
 import (
@@ -20,6 +19,8 @@ func main() {
 		fmt.Println(version.Version)
 		return
 	}
-	fmt.Fprintln(os.Stderr, "tsagent: 还没有实现")
-	os.Exit(3)
+	if err := serve(version.Version); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
 }
