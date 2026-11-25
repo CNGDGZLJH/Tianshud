@@ -82,6 +82,9 @@ type Sched struct {
 	ranks    map[string]float64
 	onStart  OnStart
 	now      func() time.Time
+	// admitGate 由 PSI 反馈注入（4.5）：返回 false 时暂停准入新任务。
+	// nil 表示不设门（默认放行），不影响第 1 周行为。
+	admitGate func() bool
 }
 
 // New 创建调度器。cap 是准入容量 C；onStart 可为 nil（纯测试）。
@@ -98,6 +101,14 @@ func (s *Sched) SetNow(f func() time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.now = f
+}
+
+// SetAdmitGate 注入准入门（4.5 PSI 反馈）：f 返回 false 时 Admit 暂停放行新任务。
+// 传 nil 取消门。由 tianshud 把 PressureGate 的判定接进来。
+func (s *Sched) SetAdmitGate(f func() bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admitGate = f
 }
 
 var ErrDepMissing = errors.New("dep not found")
@@ -257,6 +268,11 @@ func (s *Sched) priorityLocked(id string) float64 {
 // 返回本轮启动的任务 ID（onStart 在锁外回调）。
 func (s *Sched) Admit() []string {
 	s.mu.Lock()
+	if s.admitGate != nil && !s.admitGate() {
+		// PSI 内存压力超阈值：暂停准入新任务（4.5），已在跑的不受影响。
+		s.mu.Unlock()
+		return nil
+	}
 	ready := []*Task{}
 	for _, t := range s.tasks {
 		if t.State == Ready {
