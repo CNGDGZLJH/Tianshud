@@ -1,4 +1,4 @@
-package sandbox
+package sandbox_test
 
 import (
 	"context"
@@ -13,7 +13,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"tianshu/guest/protocol"
+	"tianshu/internal/policy"
+	"tianshu/internal/sandbox"
 )
+
+const guestInput = "来自 guest 只读盘的输入\x00\xff\n"
 
 func firecrackerFixture(t *testing.T) (bin, dir string) {
 	t.Helper()
@@ -27,6 +33,13 @@ func firecrackerFixture(t *testing.T) (bin, dir string) {
 	dir = t.TempDir()
 	root := filepath.Join(dir, "root")
 	if err := os.MkdirAll(filepath.Join(root, "dev"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	inputDir := filepath.Join(root, "work", "repo", "src")
+	if err := os.MkdirAll(inputDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inputDir, "demo"), []byte(guestInput), 0400); err != nil {
 		t.Fatal(err)
 	}
 	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(root, "init"), "./testdata/bootprobe")
@@ -119,7 +132,7 @@ func requireGuestVersion(t *testing.T, socket, log string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
-		v, err := GuestVersion(ctx, socket)
+		v, err := sandbox.GuestVersion(ctx, socket)
 		if err == nil {
 			if v != "vsock-test-build" {
 				t.Fatalf("tsagent 构建版本 %q", v)
@@ -135,12 +148,48 @@ func requireGuestVersion(t *testing.T, socket, log string) {
 	}
 }
 
+func requireGuestReadFile(t *testing.T, socket string) {
+	t.Helper()
+	dir := t.TempDir()
+	const role = "role: reader\nsandbox:\n  default: 3\ntools:\n  allow: [read_file]\nfs:\n  ro: [/work/repo/src]\n"
+	if err := os.WriteFile(filepath.Join(dir, "reader.yaml"), []byte(role), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policies, err := policy.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := policy.Executor{
+		Policies: policies,
+		Tools:    map[string]policy.ToolBuilder{"read_file": policy.BuildReadFile},
+		Runners:  []sandbox.Runner{sandbox.GuestReadFileRunner{Sockets: map[string]string{"agent-1": socket}}},
+	}
+	read := func(agent, path string) (sandbox.Result, error) {
+		return e.RunTool(context.Background(), agent, "reader", "read_file", map[string]any{"path": path})
+	}
+	if res, err := read("agent-1", "src/missing"); !errors.Is(err, protocol.ErrReadFile) || len(res.Stdout) != 0 {
+		t.Fatalf("guest 中缺失的文件：%+v, %v", res, err)
+	}
+	if res, err := read("agent-2", "src/demo"); err == nil || len(res.Stdout) != 0 {
+		t.Fatalf("未分配 VM 的 Agent 读取文件：%+v, %v", res, err)
+	}
+	if _, err := read("agent-1", "private/demo"); !errors.Is(err, policy.ErrToolDenied) {
+		t.Fatalf("角色权限未生效：%v", err)
+	}
+	res, err := read("agent-1", "src/demo")
+	if err != nil || res.ExitCode != 0 || res.TimedOut || string(res.Stdout) != guestInput {
+		t.Fatalf("读取只读盘：%+v, %v", res, err)
+	}
+	t.Logf("%s 从 guest 只读盘原样读回 %d 字节", filepath.Base(socket), len(res.Stdout))
+}
+
 func TestFirecrackerColdBoot(t *testing.T) {
 	bin, dir := firecrackerFixture(t)
 	log, _ := launchTestVM(t, bin, dir, "cold", "--config-file", "boot.json")
 	boot, n := waitHeartbeat(t, log, 0)
 	t.Logf("guest 已启动：%s，计数 %d", boot, n)
 	requireGuestVersion(t, filepath.Join(dir, "guest.sock"), log)
+	requireGuestReadFile(t, filepath.Join(dir, "guest.sock"))
 }
 
 func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
@@ -148,7 +197,7 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 	log, stop := launchTestVM(t, bin, dir, "source", "--config-file", "boot.json")
 	boot, before := waitHeartbeat(t, log, 1)
 	requireGuestVersion(t, filepath.Join(dir, "guest.sock"), log)
-	source := FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
+	source := sandbox.FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := source.Pause(ctx); err != nil {
@@ -165,7 +214,7 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 	stop()
 
 	restoredLog, _ := launchTestVM(t, bin, dir, "target")
-	target := FirecrackerAPI{Socket: filepath.Join(dir, "target.sock")}
+	target := sandbox.FirecrackerAPI{Socket: filepath.Join(dir, "target.sock")}
 	for {
 		c, err := net.DialTimeout("unix", target.Socket, 100*time.Millisecond)
 		if err == nil {
@@ -188,5 +237,6 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("恢复后 guest 启动标识变化：%s -> %s", boot, resumedBoot)
 	}
 	requireGuestVersion(t, targetVSock, restoredLog)
+	requireGuestReadFile(t, targetVSock)
 	t.Logf("同一 guest %s 在新 VMM 中继续计数：%d -> %d", boot, before, after)
 }

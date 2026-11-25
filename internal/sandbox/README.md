@@ -74,5 +74,21 @@ go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
 
 恢复到另一 VMM 时，`RestoreWithVSock(ctx, snapshotDir, newUDSPath)` 可指定新实例专用的套接字。
 恢复成功后，用新路径重新探测代理。上述冷启动与恢复测试会构建真实的 `tsagent`，
-并核对从两个套接字返回的构建版本。工具请求与执行结果的传输留待后续接入。
+并核对从两个套接字返回的构建版本。
 宿主握手及恢复字段见 [Firecracker v1.18.0 vsock 文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/vsock.md)。
+
+### 在 L3 内读取已分配的文件
+
+服务端给每个 Agent 单独分配一台 VM，把本次分配的普通文件放在 guest 的只读
+目录 `/work/repo` 内。制镜方负责保证目录只包含该 Agent 获准的输入。vsock 的宿主目录应仅由服务端控制。
+在 `policy.Executor` 中注册 `policy.BuildReadFile` 和 `sandbox.GuestReadFileRunner`，
+后者的 `Sockets` 映射由服务端按已验证的 Agent 身份填写。角色能力表把
+`read_file` 指定为 L3 时，执行器才会被选中。仓库的 `coder` 策略默认选 L1。
+
+一次握手后只处理一次读取。路径相对该输入目录，guest 逐层拒绝符号链接，
+文件上限为 1 MiB，宿主最多等待 5 秒。取消或回复中途断开时，调用方拿不到部分内容。
+向新 VMM 恢复时，先结束在途调用，再用新套接字注册执行器。
+
+按上面的命令运行 Firecracker 测试。冷启动和恢复两个用例都从
+`policy.Executor.RunTool` 发起读取，逐字节核对测试盘内容，并检查角色越权、
+Agent 未分配 VM 和文件不存在时的结果。
