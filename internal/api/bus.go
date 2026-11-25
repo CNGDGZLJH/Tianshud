@@ -1,0 +1,153 @@
+// bus.go 是通信总线的 HTTP 处理函数（规划书第 7 章、表 2.1 的 /v1/bus/* 与 /v1/board/*）。
+// 总线本体在 internal/bus；这里只做请求解码、鉴权后的转发与错误码映射。
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"tianshu/internal/bus"
+)
+
+// busSend 点对点发消息（POST /v1/bus/send）。对方信箱满 → 429（背压）。
+func (s *Server) busSend(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	var m bus.Message
+	if err := decode(w, r, &m); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Bus.Send(r.Context(), m); err != nil {
+		if errors.Is(err, bus.ErrBusy) {
+			writeErr(w, http.StatusTooManyRequests, "对方信箱已满")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// busPublish 发布到主题（POST /v1/bus/publish）。
+func (s *Server) busPublish(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	var m bus.Message
+	if err := decode(w, r, &m); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Bus.Publish(r.Context(), m); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// busRecv 长轮询收消息（GET /v1/bus/recv?agent=&timeout_s=）。
+// 阻塞到消息到达或超时；超时返回 408。Agent 阻塞期间由总线回调置 WAITING。
+func (s *Server) busRecv(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	agent := r.URL.Query().Get("agent")
+	if agent == "" {
+		writeErr(w, http.StatusBadRequest, "recv 需要 agent 参数")
+		return
+	}
+	timeout := 30 * time.Second
+	if ts := r.URL.Query().Get("timeout_s"); ts != "" {
+		d, err := time.ParseDuration(ts + "s")
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		timeout = d
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	m, err := s.Bus.Recv(ctx, agent)
+	if err != nil {
+		writeErr(w, http.StatusRequestTimeout, "等待消息超时或取消")
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// busSubscribe 订阅主题（POST /v1/bus/subscribe，表 2.1 之外的附加接口）。
+func (s *Server) busSubscribe(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req struct {
+		Agent string `json:"agent"`
+		Topic string `json:"topic"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Agent == "" || req.Topic == "" {
+		writeErr(w, http.StatusBadRequest, "subscribe 需要 agent 与 topic")
+		return
+	}
+	if err := s.Bus.Subscribe(req.Agent, req.Topic); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// boardGet 读黑板（GET /v1/board/{key}）。键不存在 → 404。
+func (s *Server) boardGet(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	e, err := s.Bus.BoardGet(r.PathValue("key"))
+	if err != nil {
+		if errors.Is(err, bus.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "黑板键不存在")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+// boardPut 黑板 CAS 写（PUT /v1/board/{key}）。版本不匹配 → 409 并带当前版本。
+func (s *Server) boardPut(w http.ResponseWriter, r *http.Request) {
+	if s.Bus == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req struct {
+		Version int64           `json:"version"`
+		Value   json.RawMessage `json:"value"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	nv, err := s.Bus.BoardCAS(r.PathValue("key"), req.Version, req.Value)
+	if err != nil {
+		if errors.Is(err, bus.ErrVersion) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "版本号不匹配", "version": nv})
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": nv})
+}
