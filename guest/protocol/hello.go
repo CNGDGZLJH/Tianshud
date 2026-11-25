@@ -1,4 +1,4 @@
-// Package protocol 定义宿主机与 tsagent 之间的就绪握手。
+// Package protocol 定义宿主机与 tsagent 之间的就绪握手和工具请求。
 package protocol
 
 import (

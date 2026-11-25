@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"tianshu/guest/protocol"
@@ -43,7 +44,7 @@ func serve(version string) error {
 	for {
 		var peer vmAddr
 		size := uint32(unsafe.Sizeof(peer))
-		conn, _, e := syscall.Syscall6(syscall.SYS_ACCEPT4, uintptr(fd), uintptr(unsafe.Pointer(&peer)), uintptr(unsafe.Pointer(&size)), syscall.SOCK_CLOEXEC, 0, 0)
+		conn, _, e := syscall.Syscall6(syscall.SYS_ACCEPT4, uintptr(fd), uintptr(unsafe.Pointer(&peer)), uintptr(unsafe.Pointer(&size)), syscall.SOCK_CLOEXEC|syscall.SOCK_NONBLOCK, 0, 0)
 		if e == syscall.EINTR || e == syscall.ECONNABORTED {
 			continue
 		}
@@ -53,10 +54,16 @@ func serve(version string) error {
 		f := os.NewFile(conn, "vsock")
 		var sendErr error
 		if size == uint32(unsafe.Sizeof(peer)) && peer.family == afVsock && peer.cid == 2 { // VMADDR_CID_HOST
-			_, sendErr = f.Write(hello.Bytes())
+			sendErr = f.SetDeadline(time.Now().Add(5 * time.Second))
+			if sendErr == nil {
+				_, sendErr = f.Write(hello.Bytes())
+			}
+			if sendErr == nil {
+				sendErr = serveReadFile(f, f, "/work/repo")
+			}
 		}
 		if err := errors.Join(sendErr, f.Close()); err != nil {
-			fmt.Fprintf(os.Stderr, "tsagent: 结束握手: %v\n", err)
+			fmt.Fprintf(os.Stderr, "tsagent: 结束 vsock 请求: %v\n", err)
 		}
 	}
 }
