@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS meta (
 	k TEXT PRIMARY KEY,
 	v INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messages (
+	id        TEXT PRIMARY KEY,
+	to_agent  TEXT NOT NULL,
+	topic     TEXT NOT NULL DEFAULT '',
+	json      TEXT NOT NULL,
+	delivered INTEGER NOT NULL DEFAULT 0,
+	at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS msg_pending ON messages(delivered, to_agent);
 `
 
 // Open 打开（或创建）path 处的库并建表。path 传 ":memory:" 得到进程内临时库（测试用）。
