@@ -35,11 +35,12 @@ type Spec struct {
 
 // Result 是执行结果。
 type Result struct {
-	ExitCode int           `json:"exit_code"`
-	Stdout   []byte        `json:"stdout"`
-	Stderr   []byte        `json:"stderr"`
-	Duration time.Duration `json:"duration"`
-	TimedOut bool          `json:"timed_out"`
+	SnapshotDir string        `json:"-"` // 宿主保管的执行前快照，后续步骤失败时也要交给调用方。
+	ExitCode    int           `json:"exit_code"`
+	Stdout      []byte        `json:"stdout"`
+	Stderr      []byte        `json:"stderr"`
+	Duration    time.Duration `json:"duration"`
+	TimedOut    bool          `json:"timed_out"`
 }
 
 // Runner 在沙箱里执行命令。
