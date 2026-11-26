@@ -148,10 +148,15 @@ func requireGuestVersion(t *testing.T, socket, log string) {
 	}
 }
 
-func requireGuestReadFile(t *testing.T, socket string) {
+func guestReader(t *testing.T, socket string, snapshots *sandbox.GuestSnapshots) *policy.Executor {
 	t.Helper()
 	dir := t.TempDir()
-	const role = "role: reader\nsandbox:\n  default: 3\ntools:\n  allow: [read_file]\nfs:\n  ro: [/work/repo/src]\n"
+	runner := sandbox.GuestReadFileRunner{Sockets: map[string]string{"agent-1": socket}}
+	role := "role: reader\nsandbox:\n  default: 3\nfs:\n  ro: [/work/repo/src]\ntools:\n  allow: [read_file]\n"
+	if snapshots != nil {
+		role += "  snapshot_before: [read_file]\n"
+		runner.Snapshots = map[string]*sandbox.GuestSnapshots{socket: snapshots}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "reader.yaml"), []byte(role), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -159,11 +164,16 @@ func requireGuestReadFile(t *testing.T, socket string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := policy.Executor{
+	return &policy.Executor{
 		Policies: policies,
 		Tools:    map[string]policy.ToolBuilder{"read_file": policy.BuildReadFile},
-		Runners:  []sandbox.Runner{sandbox.GuestReadFileRunner{Sockets: map[string]string{"agent-1": socket}}},
+		Runners:  []sandbox.Runner{runner},
 	}
+}
+
+func requireGuestReadFile(t *testing.T, socket string) {
+	t.Helper()
+	e := guestReader(t, socket, nil)
 	read := func(agent, path string) (sandbox.Result, error) {
 		return e.RunTool(context.Background(), agent, "reader", "read_file", map[string]any{"path": path})
 	}
@@ -177,7 +187,7 @@ func requireGuestReadFile(t *testing.T, socket string) {
 		t.Fatalf("角色权限未生效：%v", err)
 	}
 	res, err := read("agent-1", "src/demo")
-	if err != nil || res.ExitCode != 0 || res.TimedOut || string(res.Stdout) != guestInput {
+	if err != nil || res.ExitCode != 0 || res.TimedOut || string(res.Stdout) != guestInput || res.SnapshotDir != "" {
 		t.Fatalf("读取只读盘：%+v, %v", res, err)
 	}
 	t.Logf("%s 从 guest 只读盘原样读回 %d 字节", filepath.Base(socket), len(res.Stdout))
@@ -196,20 +206,23 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 	bin, dir := firecrackerFixture(t)
 	log, stop := launchTestVM(t, bin, dir, "source", "--config-file", "boot.json")
 	boot, before := waitHeartbeat(t, log, 1)
-	requireGuestVersion(t, filepath.Join(dir, "guest.sock"), log)
-	source := sandbox.FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
+	socket := filepath.Join(dir, "guest.sock")
+	requireGuestVersion(t, socket, log)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := source.Pause(ctx); err != nil {
-		t.Fatal(err)
+	api := sandbox.FirecrackerAPI{Socket: filepath.Join(dir, "source.sock")}
+	broken := guestReader(t, socket, &sandbox.GuestSnapshots{API: api, Directory: filepath.Join(dir, "missing")})
+	args := map[string]any{"path": "src/demo"}
+	if res, err := broken.RunTool(ctx, "agent-1", "reader", "read_file", args); !errors.Is(err, os.ErrNotExist) || res.SnapshotDir != "" || len(res.Stdout) != 0 {
+		t.Fatalf("无法保存快照时应拒绝读取：%+v, %v", res, err)
 	}
-	snapshot, err := source.SavePaused(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
+	requireGuestVersion(t, socket, log)
+	reader := guestReader(t, socket, &sandbox.GuestSnapshots{API: api, Directory: dir})
+	res, err := reader.RunTool(ctx, "agent-1", "reader", "read_file", args)
+	if err != nil || res.TimedOut || res.ExitCode != 0 || string(res.Stdout) != guestInput || filepath.Dir(res.SnapshotDir) != dir {
+		t.Fatalf("带执行前快照的读取：%+v, %v", res, err)
 	}
-	if err := source.Resume(ctx); err != nil {
-		t.Fatal(err)
-	}
+	t.Logf("策略触发执行前快照，源 VM 读回 %d 字节", len(res.Stdout))
 	waitHeartbeat(t, log, before)
 	stop()
 
@@ -229,7 +242,7 @@ func TestFirecrackerSnapshotRoundTrip(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	targetVSock := filepath.Join(dir, "restored.sock")
-	if err := target.RestoreWithVSock(ctx, snapshot, targetVSock); err != nil {
+	if err := target.RestoreWithVSock(ctx, res.SnapshotDir, targetVSock); err != nil {
 		t.Fatal(err)
 	}
 	resumedBoot, after := waitHeartbeat(t, restoredLog, before)

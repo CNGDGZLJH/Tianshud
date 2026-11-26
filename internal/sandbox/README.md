@@ -57,7 +57,7 @@ export TIANSHU_TEST_KERNEL="$assets/vmlinux-6.1.155"
 go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
 ```
 
-`TestFirecrackerSnapshotRoundTrip` 在收到串口计数后暂停 guest，保存完整快照，
+`TestFirecrackerSnapshotRoundTrip` 通过角色策略在读取前暂停 guest，保存完整快照，
 确认原 VM 能继续运行，再结束原 VMM。新 VMM 加载快照后，测试核对同一启动标识与递增计数。
 快照只保存设备状态与内存，恢复期间须保留同一路径下的外部磁盘。本用例的磁盘为只读。
 
@@ -92,3 +92,20 @@ go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
 按上面的命令运行 Firecracker 测试。冷启动和恢复两个用例都从
 `policy.Executor.RunTool` 发起读取，逐字节核对测试盘内容，并检查角色越权、
 Agent 未分配 VM 和文件不存在时的结果。
+
+### 按工具策略保存执行前快照
+
+当角色把工具列入 `tools.snapshot_before` 时，`Executor.RunTool` 在校验参数后调用
+L3 执行器的 `RunWithSnapshot`。当前可用工具为 `read_file`。为演示这条路径，
+实机测试给专用的 reader 角色配置了 `snapshot_before: [read_file]`。
+
+服务端在 `GuestReadFileRunner.Snapshots` 中以 guest 的 vsock 路径为键，登记同一台
+运行中 VM 的 `*GuestSnapshots`，其中 `API.Socket` 指向其 Firecracker 控制套接字，
+`Directory` 指向宿主私有的快照父目录。同一台 VM 的所有工具请求共用这份登记。
+从暂停到工具结束期间，重叠请求会收到 VM 正忙的错误。调用方取消时，已发出的
+Firecracker 状态变更会等到响应或单次请求的 30 秒超时，执行器随后尝试恢复运行。若恢复运行失败，执行器会继续
+拒绝使用该 VM，直到所有者处置故障并重新登记健康实例。
+
+服务端从 `Result.SnapshotDir` 取得已完成快照的目录。工具执行或恢复运行报错时也要检查
+该字段。它仅供宿主恢复及回收使用，序列化结果时会省略。每次快照都会保存完整内存，
+部署方需为目录分配磁盘预算，并在回滚窗口结束后回收对应快照。实机验收使用只读外部磁盘。
