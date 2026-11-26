@@ -9,7 +9,7 @@
 - [ ] BTF 可用（`/sys/kernel/btf/vmlinux` 存在）
 - [ ] 内核路线已定，写进 `docs/decisions.md`；路线一或二时 `scx_simple` 能跑
 - [ ] BPF LSM、Landlock 已启用，或者已经确定退路
-- [ ] `/dev/kvm` 可用，Firecracker 入门教程跑通
+- [x] `/dev/kvm` 可用，Firecracker 入门教程跑通（11.23 在本机 openEuler WSL2 用只读测试盘验证冷启动和 guest 串口，见[环境记录](env.md)）
 - [ ] 实验室物理机已经落实，配置记录在案
 - [ ] 3090 上的 vLLM 能从开发机访问，前缀缓存已打开
 - [x] 仓库、`AGENTS.md`、模拟模型服务就绪（CI 待注册 Runner）

@@ -1,0 +1,111 @@
+# L1 的第一条工具路径：read_file
+
+此实现只读已分配的普通文件，不是通用命令沙箱。Linux 上需有
+`/usr/bin/bwrap`、`/usr/bin/head`、宿主进程可访问的 `/proc/self/fd` 和可用的用户命名空间。
+缺少前提就报错，不会改用 L0。
+
+守护进程接入时：
+
+1. 从已验证的连接取得 Agent 身份，从服务端记录取角色；请求只提供工具名和参数。
+2. 分配任务时，把可信输入的**只读文件句柄**按 Agent 和工作区相对路径登记到
+   `ReadFileRunner.Inputs`。映射必须与实际获准的文件一致；不能把请求路径直接拼到宿主目录上打开。
+   运行期间不修改映射、不关闭句柄；任务结束且在途读取完成后由分配方关闭。
+3. 在 `policy.Executor` 登记 `"read_file": policy.BuildReadFile` 和这个 L1 执行器。
+   例如参数 `{"path":"src/main.go"}` 表示能力表中的 `/work/repo/src/main.go`。
+   角色准读和 Agent 已获分配缺一不可。结果字节仍需由 HTTP 接入方转为上下文句柄。
+
+执行器只挂载固定程序和系统运行库，把本次文件作为只读标准输入交给沙箱。
+每次读取都有独立的文件位置，分配后改名或替换同名文件不影响已分配的句柄。
+单次上限为 1 MiB、5 秒；不接收自选命令、环境、工作目录或 cgroup。
+这条路径未实现通用 Landlock/seccomp 策略、cgroup 资源执行或 L3 快照。
+
+在目标机仓库根目录，以运行服务的普通用户验证，无需 sudo：
+
+```bash
+bwrap --version
+TIANSHU_TEST_BWRAP=1 go test -count=1 -v ./internal/policy -run '^TestReadFileL1$'
+```
+
+看到 `--- PASS: TestReadFileL1` 才表示这台机器的真实读取成功；
+普通单元测试中该用例默认跳过。
+
+## Firecracker 实机验收
+
+x86_64 Linux 主机需要 KVM、Go、`mke2fs`，并由运行测试的用户访问 `/dev/kvm`。
+测试从仓库源码构建 guest 的 PID 1，在临时目录创建只读测试盘，等串口中的计数确认 guest 已经运行。
+本机 openEuler 用户目录已备好以下资产：
+
+| 文件 | 官方来源 | 本次使用的 SHA-256 |
+| --- | --- | --- |
+| Firecracker 发布压缩包 | [v1.18.0 x86_64](https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz) | `1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd` |
+| guest 内核 | [CI vmlinux-6.1.155](https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155) | `e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2` |
+
+本机从 PowerShell 启动 Ubuntu 使 WSL 加载 KVM，再在 openEuler 中打开仅本次附加设备组的普通用户 shell：
+
+```powershell
+wsl -d Ubuntu -- bash -c 'for i in {1..20}; do test -c /dev/kvm && exit 0; sleep 0.2; done; exit 1'
+wsl -d TianShu-openEuler-2403SP3 -u root -- sh -c 'set -eu; test -c /dev/kvm; g=$(stat -c %g /dev/kvm); test "$g" -ne 0; exec setpriv --reuid=tianshu --regid=tianshu --groups="$g" --no-new-privs --reset-env /bin/bash -l'
+```
+
+在这个 shell 中运行：
+
+```bash
+cd ~/tianshu
+assets="$HOME/.local/share/tianshu/firecracker-v1.18.0"
+export TIANSHU_TEST_FIRECRACKER="$assets/firecracker-v1.18.0-x86_64"
+export TIANSHU_TEST_KERNEL="$assets/vmlinux-6.1.155"
+go test -count=1 -v ./internal/sandbox -run '^TestFirecracker'
+```
+
+`TestFirecrackerSnapshotRoundTrip` 通过角色策略在读取前暂停 guest，保存完整快照，
+确认原 VM 能继续运行，再结束原 VMM。新 VMM 加载快照后，测试核对同一启动标识与递增计数。
+快照只保存设备状态与内存，恢复期间须保留同一路径下的外部磁盘。本用例的磁盘为只读。
+
+守护进程接入时，由 VM 所有者串行调用 `Pause`、`SavePaused`、`Resume`。
+保存失败时，调用方仍负责恢复或关闭已暂停的 VM。只有服务端创建和保管的快照目录才可传给 `Restore`。
+接口依据为 [Firecracker v1.18.0 的快照文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/snapshotting/snapshot-support.md)。
+
+### 确认 guest 代理就绪
+
+在 Linux amd64 或 arm64 guest 内启动 `tsagent`。它在 vsock 端口 10789 监听，
+向来自宿主 CID 2 的连接发送协议标识和构建版本。宿主调用
+`sandbox.GuestVersion(ctx, udsPath)`，其中绝对路径取自服务端为这台 VM 配置的 vsock 设备。
+该方法每次新建连接，一次探测最多等待 3 秒，并响应调用方取消。
+
+恢复到另一 VMM 时，`RestoreWithVSock(ctx, snapshotDir, newUDSPath)` 可指定新实例专用的套接字。
+恢复成功后，用新路径重新探测代理。上述冷启动与恢复测试会构建真实的 `tsagent`，
+并核对从两个套接字返回的构建版本。
+宿主握手及恢复字段见 [Firecracker v1.18.0 vsock 文档](https://github.com/firecracker-microvm/firecracker/blob/v1.18.0/docs/vsock.md)。
+
+### 在 L3 内读取已分配的文件
+
+服务端给每个 Agent 单独分配一台 VM，把本次分配的普通文件放在 guest 的只读
+目录 `/work/repo` 内。制镜方负责保证目录只包含该 Agent 获准的输入。vsock 的宿主目录应仅由服务端控制。
+在 `policy.Executor` 中注册 `policy.BuildReadFile` 和 `sandbox.GuestReadFileRunner`，
+后者的 `Sockets` 映射由服务端按已验证的 Agent 身份填写。角色能力表把
+`read_file` 指定为 L3 时，执行器才会被选中。仓库的 `coder` 策略默认选 L1。
+
+一次握手后只处理一次读取。路径相对该输入目录，guest 逐层拒绝符号链接，
+文件上限为 1 MiB，宿主最多等待 5 秒。取消或回复中途断开时，调用方拿不到部分内容。
+向新 VMM 恢复时，先结束在途调用，再用新套接字注册执行器。
+
+按上面的命令运行 Firecracker 测试。冷启动和恢复两个用例都从
+`policy.Executor.RunTool` 发起读取，逐字节核对测试盘内容，并检查角色越权、
+Agent 未分配 VM 和文件不存在时的结果。
+
+### 按工具策略保存执行前快照
+
+当角色把工具列入 `tools.snapshot_before` 时，`Executor.RunTool` 在校验参数后调用
+L3 执行器的 `RunWithSnapshot`。当前可用工具为 `read_file`。为演示这条路径，
+实机测试给专用的 reader 角色配置了 `snapshot_before: [read_file]`。
+
+服务端在 `GuestReadFileRunner.Snapshots` 中以 guest 的 vsock 路径为键，登记同一台
+运行中 VM 的 `*GuestSnapshots`，其中 `API.Socket` 指向其 Firecracker 控制套接字，
+`Directory` 指向宿主私有的快照父目录。同一台 VM 的所有工具请求共用这份登记。
+从暂停到工具结束期间，重叠请求会收到 VM 正忙的错误。调用方取消时，已发出的
+Firecracker 状态变更会等到响应或单次请求的 30 秒超时，执行器随后尝试恢复运行。若恢复运行失败，执行器会继续
+拒绝使用该 VM，直到所有者处置故障并重新登记健康实例。
+
+服务端从 `Result.SnapshotDir` 取得已完成快照的目录。工具执行或恢复运行报错时也要检查
+该字段。它仅供宿主恢复及回收使用，序列化结果时会省略。每次快照都会保存完整内存，
+部署方需为目录分配磁盘预算，并在回滚窗口结束后回收对应快照。实机验收使用只读外部磁盘。

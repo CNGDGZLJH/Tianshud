@@ -23,6 +23,7 @@ const (
 
 // Spec 描述一次在沙箱里执行的命令（一次工具调用）。
 type Spec struct {
+	Agent   string        `json:"-"` // 由执行入口填写，不从工具参数读取
 	Level   Level         `json:"level"`
 	Cmd     []string      `json:"cmd"`     // 命令和参数
 	Dir     string        `json:"dir"`     // 工作目录
@@ -34,11 +35,12 @@ type Spec struct {
 
 // Result 是执行结果。
 type Result struct {
-	ExitCode int           `json:"exit_code"`
-	Stdout   []byte        `json:"stdout"`
-	Stderr   []byte        `json:"stderr"`
-	Duration time.Duration `json:"duration"`
-	TimedOut bool          `json:"timed_out"`
+	SnapshotDir string        `json:"-"` // 宿主保管的执行前快照，后续步骤失败时也要交给调用方。
+	ExitCode    int           `json:"exit_code"`
+	Stdout      []byte        `json:"stdout"`
+	Stderr      []byte        `json:"stderr"`
+	Duration    time.Duration `json:"duration"`
+	TimedOut    bool          `json:"timed_out"`
 }
 
 // Runner 在沙箱里执行命令。

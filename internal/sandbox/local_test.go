@@ -2,12 +2,23 @@ package sandbox
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
 var _ Runner = LocalRunner{}
+
+func TestLocalRunnerRejectsNonL0(t *testing.T) {
+	for _, level := range []Level{L1, L2, L3, -1, 4} {
+		spec := Spec{Level: level, Cmd: []string{os.Args[0], "-test.run=^$"}}
+		res, err := (LocalRunner{}).Run(context.Background(), spec)
+		if err == nil || len(res.Stdout) != 0 {
+			t.Errorf("L%d 不应启动测试子进程：%+v, %v", level, res, err)
+		}
+	}
+}
 
 func TestLocalRunner(t *testing.T) {
 	r := LocalRunner{}
