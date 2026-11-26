@@ -1,49 +1,328 @@
-// tsctl 是天枢的命令行工具（规划书第 3、5、6 章）。
-//
-// 负责人：刘金河（chaos 子命令归王浩，ctx 子命令归安南）。
-// 用法：tsctl [-sock 路径] <子命令> [参数]
+// tsctl：天枢命令行客户端（规划 3.7：ps/kill/suspend/resume/tree + 第 1 周补充
+// spawn/wait/tasks/task-add）。通过 unix socket 走 HTTP。
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
 
+	"tianshu/internal/acb"
 	"tianshu/internal/config"
+	"tianshu/internal/sched"
 )
 
-const usage = `用法：tsctl [-sock 路径] <子命令>
+var sockPath string
 
-子命令：
-  ps                      列出全部 Agent 的状态
-  kill|suspend|resume ID  控制一个 Agent
-  ctx ID                  列出 Agent 视图里的段和引用计数
-  chaos kill|oom ID       故障注入
+func client() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.Dial("unix", sockPath)
+			},
+		},
+		Timeout: 0, // wait 端点自带超时
+	}
+}
 
-socket 路径的优先级：-sock 参数 > 环境变量 TIANSHU_SOCK > ` + config.DefaultSocket + "\n"
+func do(method, path string, body any, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, "http://unix"+path, rd)
+	if err != nil {
+		return err
+	}
+	resp, err := client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		var eb struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if json.Unmarshal(data, &eb) == nil && eb.Error != "" {
+			if eb.Code != "" {
+				return fmt.Errorf("%s: %s", eb.Code, eb.Error)
+			}
+			return fmt.Errorf("%s", eb.Error)
+		}
+		return fmt.Errorf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	if out != nil {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `用法: tsctl [-sock PATH] <子命令>
+  spawn   --role R --cmd "argv..." [--parent ID] [--policy P] [--cpu-weight N] [--mem-max BYTES]
+  ps
+  tree
+  kill    ID [ID...]
+  suspend ID
+  resume  ID
+  wait    ID [--state EXITED] [--timeout 30s]
+  tasks
+  task-add --role R [--id ID] [--deps A,B] [--est 4] [--cpu 1]
+`)
+	os.Exit(2)
+}
 
 func main() {
-	sock := flag.String("sock", "", "tianshud 的 socket 路径")
-	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	flag.StringVar(&sockPath, "sock", "", "tianshud unix socket（默认 TIANSHU_SOCK 或 "+config.DefaultSocket+"）")
 	flag.Parse()
-	if flag.NArg() == 0 {
-		flag.Usage()
-		os.Exit(2)
+	if sockPath == "" {
+		sockPath = os.Getenv("TIANSHU_SOCK")
 	}
-	path := *sock
-	if path == "" {
-		path = os.Getenv("TIANSHU_SOCK")
+	if sockPath == "" {
+		sockPath = config.DefaultSocket
 	}
-	if path == "" {
-		path = config.DefaultSocket
+	args := flag.Args()
+	if len(args) == 0 {
+		usage()
 	}
-
-	switch flag.Arg(0) {
-	case "ps", "kill", "suspend", "resume", "ctx", "chaos":
-		fmt.Fprintf(os.Stderr, "tsctl: %s 还没有实现（socket %s）\n", flag.Arg(0), path)
-		os.Exit(3)
+	var err error
+	switch args[0] {
+	case "spawn":
+		err = cmdSpawn(args[1:])
+	case "ps":
+		err = cmdPS(args[1:])
+	case "tree":
+		err = cmdTree(args[1:])
+	case "kill":
+		err = cmdSignal("kill", args[1:])
+	case "suspend":
+		err = cmdSignal("suspend", args[1:])
+	case "resume":
+		err = cmdSignal("resume", args[1:])
+	case "wait":
+		err = cmdWait(args[1:])
+	case "tasks":
+		err = cmdTasks(args[1:])
+	case "task-add":
+		err = cmdTaskAdd(args[1:])
 	default:
-		flag.Usage()
-		os.Exit(2)
+		usage()
 	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tsctl:", err)
+		os.Exit(1)
+	}
+}
+
+func cmdSpawn(args []string) error {
+	fs := flag.NewFlagSet("spawn", flag.ExitOnError)
+	role := fs.String("role", "worker", "角色")
+	cmdline := fs.String("cmd", "", "argv（空格分隔）")
+	parent := fs.String("parent", "", "父 Agent id")
+	policy := fs.String("policy", "default", "策略名")
+	cpuWeight := fs.Int("cpu-weight", 100, "cpu.weight")
+	memMax := fs.Int64("mem-max", 0, "memory.max bytes（0=不限）")
+	_ = fs.Parse(args)
+	if *cmdline == "" {
+		return fmt.Errorf("spawn 需要 --cmd")
+	}
+	var a acb.ACB
+	body := map[string]any{
+		"role":   *role,
+		"cmd":    splitArgv(*cmdline),
+		"quota":  map[string]any{"cpu_weight": *cpuWeight, "mem_max": *memMax},
+		"policy": *policy,
+	}
+	if *parent != "" {
+		body["parent"] = *parent
+	}
+	if err := do("POST", "/v1/agents", body, &a); err != nil {
+		return err
+	}
+	fmt.Printf("%s\t%s\t%s\tpid=%d\n", a.ID, a.Role, a.State, a.PID)
+	return nil
+}
+
+// splitArgv 按 shell 规则切分 argv：尊重单/双引号与反斜杠转义。
+// 不能用 strings.Fields——它纯按空白切，会把 `sh -c 'sleep 40 & wait'`
+// 的引号拆碎，导致 sh -c 只拿到 "'sleep" 而语法错误退出（验收③曾因此
+// 变成 crash 循环而非真正的进程树 kill）。
+func splitArgv(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inWord := false
+	var quote rune // 0、'\'' 或 '"'
+	flush := func() {
+		if inWord {
+			args = append(args, cur.String())
+			cur.Reset()
+			inWord = false
+		}
+	}
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		c := rs[i]
+		switch {
+		case quote == '\'': // 单引号内一切literal，直到下一个单引号
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteRune(c)
+			}
+		case quote == '"': // 双引号内仅 \" 与 \\ 转义
+			if c == '"' {
+				quote = 0
+			} else if c == '\\' && i+1 < len(rs) && (rs[i+1] == '"' || rs[i+1] == '\\') {
+				i++
+				cur.WriteRune(rs[i])
+			} else {
+				cur.WriteRune(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			inWord = true
+		case c == '\\' && i+1 < len(rs):
+			i++
+			cur.WriteRune(rs[i])
+			inWord = true
+		case c == ' ' || c == '\t' || c == '\n':
+			flush()
+		default:
+			cur.WriteRune(c)
+			inWord = true
+		}
+	}
+	flush()
+	return args
+}
+
+func cmdPS(args []string) error {
+	var list []*acb.ACB
+	if err := do("GET", "/v1/agents", nil, &list); err != nil {
+		return err
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "ID\tROLE\tSTATE\tPID\tCPU_USEC\tMEM_PEAK\tRESTARTS\tSANDBOX\tPOLICY")
+	for _, a := range list {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\tL%d\t%s\n",
+			a.ID, a.Role, a.State, a.PID, a.Usage.CPUUsec, a.Usage.MemPeak,
+			a.Restarts, a.Sandbox.Level, a.Policy)
+	}
+	return w.Flush()
+}
+
+func cmdTree(args []string) error {
+	var list []*acb.ACB
+	if err := do("GET", "/v1/agents", nil, &list); err != nil {
+		return err
+	}
+	kids := map[string][]*acb.ACB{}
+	var roots []*acb.ACB
+	for _, a := range list {
+		if a.Parent == "" {
+			roots = append(roots, a)
+		} else {
+			kids[a.Parent] = append(kids[a.Parent], a)
+		}
+	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i].ID < roots[j].ID })
+	var walk func(a *acb.ACB, depth int)
+	walk = func(a *acb.ACB, depth int) {
+		fmt.Printf("%s%s [%s] pid=%d\n", strings.Repeat("  ", depth), a.ID, a.State, a.PID)
+		ks := kids[a.ID]
+		sort.Slice(ks, func(i, j int) bool { return ks[i].ID < ks[j].ID })
+		for _, k := range ks {
+			walk(k, depth+1)
+		}
+	}
+	for _, r := range roots {
+		walk(r, 0)
+	}
+	return nil
+}
+
+func cmdSignal(sig string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%s 需要至少一个 ID", sig)
+	}
+	for _, id := range args {
+		var a acb.ACB
+		if err := do("POST", "/v1/agents/"+id+"/signal", map[string]string{"signal": sig}, &a); err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		fmt.Printf("%s -> %s\n", id, a.State)
+	}
+	return nil
+}
+
+func cmdWait(args []string) error {
+	fs := flag.NewFlagSet("wait", flag.ExitOnError)
+	state := fs.String("state", "exited", "目标状态")
+	timeout := fs.Duration("timeout", 30*time.Second, "超时")
+	_ = fs.Parse(args)
+	if fs.NArg() == 0 {
+		return fmt.Errorf("wait 需要 ID")
+	}
+	var a acb.ACB
+	q := fmt.Sprintf("/v1/agents/%s/wait?state=%s&timeout_s=%d",
+		fs.Arg(0), *state, int(timeout.Seconds()))
+	if err := do("GET", q, nil, &a); err != nil {
+		return err
+	}
+	fmt.Printf("%s\t%s\texit=%d reason=%q\n", a.ID, a.State, a.ExitCode, a.ExitReason)
+	return nil
+}
+
+func cmdTasks(args []string) error {
+	var list []*sched.Task
+	if err := do("GET", "/v1/tasks", nil, &list); err != nil {
+		return err
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "ID\tROLE\tSTATE\tRANK\tDEPS\tAGENT")
+	for _, t := range list {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%.2f\t%s\t%s\n",
+			t.ID, t.Role, t.State, t.Rank, strings.Join(t.Deps, ","), t.AgentID)
+	}
+	return w.Flush()
+}
+
+func cmdTaskAdd(args []string) error {
+	fs := flag.NewFlagSet("task-add", flag.ExitOnError)
+	id := fs.String("id", "", "任务 id（缺省服务端生成）")
+	role := fs.String("role", "worker", "角色")
+	deps := fs.String("deps", "", "逗号分隔依赖 id")
+	est := fs.Float64("est", 1, "预估时长秒")
+	cpu := fs.Float64("cpu", 1, "CPU 需求（核）")
+	_ = fs.Parse(args)
+	body := map[string]any{"role": *role, "est": *est,
+		"demand": map[string]any{"cpu": *cpu, "mem": 1e9}}
+	if *id != "" {
+		body["id"] = *id
+	}
+	if *deps != "" {
+		body["deps"] = strings.Split(*deps, ",")
+	}
+	var t sched.Task
+	if err := do("POST", "/v1/tasks", body, &t); err != nil {
+		return err
+	}
+	fmt.Printf("%s\t%s\t%s\trank=%.2f\n", t.ID, t.Role, t.State, t.Rank)
+	return nil
 }
