@@ -16,6 +16,47 @@ type recordingRunner struct {
 	err   error
 }
 
+type snapshotRecorder struct {
+	recordingRunner
+	protected []sandbox.Spec
+}
+
+func (r *snapshotRecorder) RunWithSnapshot(_ context.Context, s sandbox.Spec) (sandbox.Result, error) {
+	r.protected = append(r.protected, s)
+	return sandbox.Result{SnapshotDir: "/private/completed"}, r.err
+}
+
+func TestSnapshotBeforeDispatch(t *testing.T) {
+	p, err := LoadDir("../../policies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := p.roles["coder"]
+	c.Tools.SnapshotBefore = []string{"read_file"}
+	c.Sandbox.ByTool["read_file"] = int(sandbox.L3)
+	cause := errors.New("快照后工具调用失败")
+	r := &snapshotRecorder{recordingRunner: recordingRunner{level: sandbox.L3, err: cause}}
+	e := Executor{Policies: p, Tools: map[string]ToolBuilder{"read_file": BuildReadFile}, Runners: []sandbox.Runner{r}}
+	run := func(name string) (sandbox.Result, error) {
+		return e.RunTool(context.Background(), "a", "coder", "read_file", map[string]any{"path": name})
+	}
+	if _, err := run(".env"); !errors.Is(err, ErrToolDenied) || len(r.protected) != 0 {
+		t.Fatalf("策略拒绝的路径触发了快照：%v", err)
+	}
+	res, err := run("src/f")
+	if !errors.Is(err, cause) || res.SnapshotDir != "/private/completed" || len(r.protected) != 1 || len(r.calls) != 0 {
+		t.Fatalf("执行失败应传回已保存的快照且不重试：%+v, %v", res, err)
+	}
+	if s := r.protected[0]; s.Agent != "a" || s.Policy != "coder" || s.Level != sandbox.L3 {
+		t.Fatalf("错误的执行目标：%+v", s)
+	}
+	r.level = sandbox.L1
+	c.Sandbox.ByTool["read_file"] = int(sandbox.L1)
+	if _, err := run("src/f"); !errors.Is(err, ErrToolUnavailable) || len(r.protected) != 1 || len(r.calls) != 0 {
+		t.Fatalf("非 L3 执行器接受了快照工具：%v", err)
+	}
+}
+
 func (r *recordingRunner) Level() sandbox.Level { return r.level }
 func (r *recordingRunner) Run(_ context.Context, s sandbox.Spec) (sandbox.Result, error) {
 	r.calls = append(r.calls, s)

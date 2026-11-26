@@ -40,12 +40,19 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 	if level < int(sandbox.L1) || level > int(sandbox.L3) {
 		return sandbox.Result{}, fmt.Errorf("%w: %s 的 L%d 不是隔离级别", ErrToolUnavailable, tool, level)
 	}
-	if slices.Contains(c.Tools.SnapshotBefore, tool) {
-		return sandbox.Result{}, fmt.Errorf("%w: %s 需要执行前快照，当前不支持", ErrToolUnavailable, tool)
-	}
 	r := e.runner(sandbox.Level(level))
 	if r == nil {
 		return sandbox.Result{}, fmt.Errorf("%w: 未配置 L%d 执行器", ErrToolUnavailable, level)
+	}
+	run := r.Run
+	if slices.Contains(c.Tools.SnapshotBefore, tool) {
+		protected, ok := r.(interface {
+			RunWithSnapshot(context.Context, sandbox.Spec) (sandbox.Result, error)
+		})
+		if !ok || r.Level() != sandbox.L3 {
+			return sandbox.Result{}, fmt.Errorf("%w: %s 需要支持执行前快照的 L3 执行器", ErrToolUnavailable, tool)
+		}
+		run = protected.RunWithSnapshot
 	}
 	build := e.Tools[tool]
 	if build == nil {
@@ -56,7 +63,7 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 		return sandbox.Result{}, fmt.Errorf("policy: 构造 %s 命令: %w", tool, err)
 	}
 	spec.Agent, spec.Level, spec.Policy = agent, sandbox.Level(level), c.Role
-	res, err := r.Run(ctx, spec)
+	res, err := run(ctx, spec)
 	if err != nil {
 		return res, fmt.Errorf("policy: 在 L%d 执行 %s: %w", level, tool, err)
 	}
