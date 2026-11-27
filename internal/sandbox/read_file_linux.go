@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 )
 
 const maxReadBytes = 1 << 20
+
+var ErrInputNotAssigned = errors.New("sandbox: 未分配此输入文件")
 
 // ReadFileRunner 只支持 read_file。服务端按已验证的 Agent 分配文件：
 // 键是能力表检查过的逻辑路径，值必须是该路径的可信只读输入，不能由请求方提供。
@@ -27,7 +30,7 @@ func (r ReadFileRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	}
 	f := r.Inputs[s.Agent][s.Cmd[1]]
 	if f == nil {
-		return Result{}, fmt.Errorf("sandbox: 未分配此输入文件")
+		return Result{}, ErrInputNotAssigned
 	}
 	info, err := f.Stat()
 	if err != nil {

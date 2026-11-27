@@ -14,7 +14,7 @@ import (
 func BuildReadFile(c *Capability, args map[string]any) (sandbox.Spec, error) {
 	name, ok := args["path"].(string)
 	if len(args) != 1 || !ok || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\x00\\") {
-		return sandbox.Spec{}, fmt.Errorf("read_file: 只接受一个工作区相对路径 path")
+		return sandbox.Spec{}, fmt.Errorf("%w: read_file 只接受一个工作区相对路径 path", ErrToolArgs)
 	}
 	full := "/work/repo/" + name
 	under := func(root string) bool {

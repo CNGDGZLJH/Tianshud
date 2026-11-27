@@ -33,11 +33,12 @@ import (
 
 // Server 是 HTTP 接口，汇集要暴露的后端（构造后只读）。
 type Server struct {
-	mux *http.ServeMux
-	LC  *lifecycle.Manager
-	SC  *sched.Sched
-	ST  *store.Store
-	Bus bus.Bus
+	mux   *http.ServeMux
+	LC    *lifecycle.Manager
+	SC    *sched.Sched
+	ST    *store.Store
+	Bus   bus.Bus
+	Tools *ToolService
 }
 
 // NewServer 注册全部路由（桩模式：依赖为 nil，所有业务接口返回 501）。
@@ -52,6 +53,7 @@ func NewServerWithDeps(lc *lifecycle.Manager, sc *sched.Sched, st *store.Store, 
 	impl := map[string]http.HandlerFunc{
 		"POST /v1/agents":             s.createAgent,
 		"GET /v1/agents/{id}":         s.getAgent,
+		"POST /v1/agents/{id}/tool":   s.runTool,
 		"POST /v1/agents/{id}/signal": s.signalAgent,
 		"GET /v1/agents/{id}/wait":    s.waitAgent,
 		"POST /v1/tasks":              s.createTask,
@@ -110,8 +112,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 // ---- 鉴权 ----
 
 type peer struct {
-	uid uint32
-	pid int32
+	uid   uint32
+	pid   int32
+	group string // 接受连接时从内核取得的 cgroup v2 路径
 }
 
 type peerKey struct{}
@@ -406,6 +409,7 @@ func (cl *credListener) Accept() (net.Conn, error) {
 			u, err := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 			if err == nil && u != nil {
 				p.uid, p.pid = u.Uid, u.Pid
+				p.group = peerGroup(int(fd), u.Pid)
 			}
 		})
 	}
