@@ -26,6 +26,30 @@ bwrap --version
 TIANSHU_TEST_BWRAP=1 go test -count=1 -v ./internal/policy -run '^TestReadFileL1$'
 ```
 
+### 从 Python SDK 复验允许与拒绝
+
+在 openEuler 仓库根目录执行下面的命令。编译使用当前用户；只有创建临时
+cgroup、在组内启动普通用户客户端这一步需要 root。用例自行回收 cgroup 与套接字。
+
+```bash
+bin=$(mktemp)
+go test -c -o "$bin" ./cmd/tianshud &&
+  (cd cmd/tianshud && sudo env TIANSHU_TEST_BWRAP=1 "$bin" -test.v -test.run '^TestSDKToolUnixRoundTrip$')
+rm -f -- "$bin"
+```
+
+用例让 SDK 调用 `agent.tool("read_file", path="src/demo")`，在服务端按返回的 `handle` 核对
+结果段的内容与所属 Agent，再用同一身份调用 `git_push`，核对 HTTP 403
+和明确拒绝的原因。两次结果均写入 `data_dir/tool-audit.jsonl`，只记录
+Agent、角色、工具、时间及结论，请求参数和文件内容留在日志之外。
+
+正式启动时，可为同一数据库中已有的活动 Agent 添加参数
+`-tool-input 'a-7:src/demo=/srv/tianshu/fixtures/demo.txt'`（可重复）。
+先核对实际 Agent ID，将宿主路径指向运维控制的普通文件。分配在本次启动期间有效；
+未分配的逻辑路径返回 403。调用进程需要拥有 socket 的连接权限，并位于
+该 Agent 的 cgroup 中。身份检查使用 Unix 对端凭据及 `SO_PEERPIDFD`；
+内核不能确认对端身份时拒绝调用。SDK 收到的结果段保存在本次进程的内存中。
+
 看到 `--- PASS: TestReadFileL1` 才表示这台机器的真实读取成功；
 普通单元测试中该用例默认跳过。
 

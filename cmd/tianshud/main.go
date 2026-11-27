@@ -35,18 +35,23 @@ import (
 func main() {
 	cfgPath := flag.String("config", "configs/dev.yaml", "配置文件")
 	showVersion := flag.Bool("version", false, "打印版本后退出")
+	var inputs []string
+	flag.Func("tool-input", "给 Agent 分配只读输入，可重复：Agent:逻辑路径=宿主绝对路径", func(value string) error {
+		inputs = append(inputs, value)
+		return nil
+	})
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version.Version)
 		return
 	}
-	if err := run(*cfgPath); err != nil {
+	if err := run(*cfgPath, inputs); err != nil {
 		slog.Error("tianshud 退出", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfgPath string) error {
+func run(cfgPath string, inputs []string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
@@ -131,6 +136,12 @@ func run(cfgPath string) error {
 		return fmt.Errorf("bus: %w", err)
 	}
 	srv := api.NewServerWithDeps(lc, sc, st, mb)
+	toolService, closeTools, err := openTools(cfg, st, inputs)
+	if err != nil {
+		return err
+	}
+	defer closeTools()
+	srv.Tools = toolService
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
