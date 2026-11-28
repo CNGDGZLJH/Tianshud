@@ -31,7 +31,7 @@ func TestToolAudit(t *testing.T) {
 		}
 		live := <-ch
 		if e.Kind != kind || e.Agent != "a-1" || e.Data["role"] != "coder" || e.Data["tool"] != "read_file" ||
-			live.Kind != kind || !live.Time.Equal(e.Time) || live.Seq != uint64(i+1) {
+			live.Kind != kind || !live.Time.Equal(e.Time) || live.Seq != uint64(i+1) || e.Seq != live.Seq {
 			t.Fatalf("审计记录 %+v，事件 %+v", e, live)
 		}
 	}
