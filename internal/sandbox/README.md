@@ -12,7 +12,7 @@
    运行期间不修改映射、不关闭句柄；任务结束且在途读取完成后由分配方关闭。
 3. 在 `policy.Executor` 登记 `"read_file": policy.BuildReadFile` 和这个 L1 执行器。
    例如参数 `{"path":"src/main.go"}` 表示能力表中的 `/work/repo/src/main.go`。
-   角色准读和 Agent 已获分配缺一不可。结果字节仍需由 HTTP 接入方转为上下文句柄。
+   角色准读和 Agent 已获分配缺一不可。HTTP 入口把成功结果写入上下文段，向 SDK 返回句柄。
 
 执行器只挂载固定程序和系统运行库，把本次文件作为只读标准输入交给沙箱。
 每次读取都有独立的文件位置，分配后改名或替换同名文件不影响已分配的句柄。
@@ -26,22 +26,41 @@ bwrap --version
 TIANSHU_TEST_BWRAP=1 go test -count=1 -v ./internal/policy -run '^TestReadFileL1$'
 ```
 
-### 从 Python SDK 复验允许与拒绝
+### 11 月 29 日首版演示：SDK 工具调用、实时事件和审计
 
 在 openEuler 仓库根目录执行下面的命令。编译使用当前用户；只有创建临时
 cgroup、在组内启动普通用户客户端这一步需要 root。用例自行回收 cgroup 与套接字。
 
 ```bash
-bin=$(mktemp)
-go test -c -o "$bin" ./cmd/tianshud &&
-  (cd cmd/tianshud && sudo env TIANSHU_TEST_BWRAP=1 "$bin" -test.v -test.run '^TestSDKToolUnixRoundTrip$')
-rm -f -- "$bin"
+(
+  set -e
+  dir=$(mktemp -d)
+  trap 'rm -f -- "$dir/tianshud.test"; rmdir -- "$dir"' EXIT
+  go test -c -o "$dir/tianshud.test" ./cmd/tianshud
+  cd cmd/tianshud
+  sudo env TIANSHU_TEST_BWRAP=1 "$dir/tianshud.test" -test.v -test.run '^TestSDKToolUnixRoundTrip$'
+)
 ```
 
-用例让 SDK 调用 `agent.tool("read_file", path="src/demo")`，在服务端按返回的 `handle` 核对
-结果段的内容与所属 Agent，再用同一身份调用 `git_push`，核对 HTTP 403
-和明确拒绝的原因。两次结果均写入 `data_dir/tool-audit.jsonl`，只记录
-Agent、角色、工具、时间及结论，请求参数和文件内容留在日志之外。
+用例先从测试 Agent 的 cgroup 内订阅 `GET /v1/events`，再经同一 Unix socket 发起三次 SDK 调用。
+看到 `--- PASS: TestSDKToolUnixRoundTrip` 表示下表中的调用、实时事件和磁盘审计都已核对。
+
+| 调用 | SDK 结果 | 事件种类与结论 |
+| --- | --- | --- |
+| `read_file(path="src/demo")` | 返回句柄，服务端核对结果段、文件原文和所属 Agent | `tool.call` / `ok` |
+| `git_push` | HTTP 403，角色能力表明确禁止 | `policy.deny` / `denied` |
+| `bash(cmd="true")` | HTTP 503，此服务未配置 L3 执行器 | `tool.call` / `unavailable` |
+
+在已分配的 Agent 进程环境中，也可用第二条连接观察实时输出：
+
+```bash
+curl -N --unix-socket "$TIANSHU_SOCK" -H "X-Agent-Id: $TIANSHU_AGENT_ID" http://localhost/v1/events
+```
+
+订阅身份由 Unix 对端与 ACB 的 cgroup 共同确认，每个 Agent 只能收到自己的事件。
+SSE 从连接建立时开始，慢订阅者可能漏收。现场核对历史记录时读取宿主的
+`data_dir/tool-audit.jsonl`。同一进程内，实时事件与对应日志行的序号、时间和结论一致；
+守护进程重启后序号重新计数。审计只记录调用元数据，请求参数和文件原文留在日志之外。
 
 正式启动时，可为同一数据库中已有的活动 Agent 添加参数
 `-tool-input 'a-7:src/demo=/srv/tianshu/fixtures/demo.txt'`（可重复）。
@@ -49,9 +68,6 @@ Agent、角色、工具、时间及结论，请求参数和文件内容留在日
 未分配的逻辑路径返回 403。调用进程需要拥有 socket 的连接权限，并位于
 该 Agent 的 cgroup 中。身份检查使用 Unix 对端凭据及 `SO_PEERPIDFD`；
 内核不能确认对端身份时拒绝调用。SDK 收到的结果段保存在本次进程的内存中。
-
-看到 `--- PASS: TestReadFileL1` 才表示这台机器的真实读取成功；
-普通单元测试中该用例默认跳过。
 
 ## Firecracker 实机验收
 
