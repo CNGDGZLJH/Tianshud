@@ -47,6 +47,21 @@ func peerGroup(socket int, pid int32) string {
 	return ""
 }
 
+func (s *Server) callerAgent(r *http.Request, id string) (*acb.ACB, int, string) {
+	p, ok := r.Context().Value(peerKey{}).(peer)
+	if id == "" || !ok || p.pid <= 0 || p.group == "" || r.Header.Get("X-Agent-Id") != id {
+		return nil, http.StatusForbidden, "调用方身份不匹配"
+	}
+	a, err := s.ST.GetACB(id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, http.StatusInternalServerError, "读取 Agent 身份失败"
+	}
+	if a == nil || a.ID != id || p.group != a.CgroupPath || a.State == acb.Exited || a.State == acb.Failed {
+		return nil, http.StatusForbidden, "调用方不属于该活动 Agent"
+	}
+	return a, http.StatusOK, ""
+}
+
 func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 	t := s.Tools
 	if t == nil || t.Results == nil || t.Executor == nil || t.Audit == nil || s.ST == nil {
@@ -54,18 +69,13 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	p, ok := r.Context().Value(peerKey{}).(peer)
-	if !ok || p.pid <= 0 || p.group == "" || r.Header.Get("X-Agent-Id") != id {
-		t.replyError(w, "", "", "", 403, "denied", "工具调用方身份不匹配")
-		return
-	}
-	a, err := s.ST.GetACB(id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		t.replyError(w, "", "", "", 500, "error", "读取 Agent 身份失败")
-		return
-	}
-	if a == nil || a.ID != id || p.group != a.CgroupPath || a.State == acb.Exited || a.State == acb.Failed {
-		t.replyError(w, "", "", "", 403, "denied", "调用方不属于该活动 Agent")
+	a, status, reason := s.callerAgent(r, id)
+	if a == nil {
+		outcome := "denied"
+		if status == http.StatusInternalServerError {
+			outcome = "error"
+		}
+		t.replyError(w, "", "", "", status, outcome, reason)
 		return
 	}
 	var req struct {

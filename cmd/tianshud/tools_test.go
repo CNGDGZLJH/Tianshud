@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -38,7 +39,7 @@ func TestToolAssignments(t *testing.T) {
 	}
 	assignment := "a-1:src/input=" + host
 	for _, values := range [][]string{{"incomplete"}, {"a-2:src/input=" + host}, {assignment, assignment}, {"a-1:src/input=" + cfg.DataDir}} {
-		if _, closeTools, err := openTools(cfg, st, values); err == nil {
+		if _, closeTools, err := openTools(cfg, st, values, nil); err == nil {
 			closeTools()
 			t.Fatalf("应当拒绝分配 %v", values)
 		}
@@ -89,12 +90,13 @@ func TestSDKToolUnixRoundTrip(t *testing.T) {
 	if err := os.WriteFile(host, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tools, closeTools, err := openTools(cfg, st, []string{"a-1:src/demo=" + host})
+	s := api.NewServerWithDeps(nil, nil, st, nil)
+	s.Events = obs.NewHub()
+	tools, closeTools, err := openTools(cfg, st, []string{"a-1:src/demo=" + host}, s.Events)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeTools()
-	s := api.NewServerWithDeps(nil, nil, st, nil)
 	s.Tools = tools
 
 	sockDir, err := os.MkdirTemp("", "ts-tool-sock-")
@@ -119,19 +121,35 @@ func TestSDKToolUnixRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", `
-import os, sys
-from tianshu.client import Agent, Client, TianshuError
+import json, os, sys
+from tianshu.client import Agent, Client, TianshuError, _UnixHTTPConnection
 os.setgroups([])
 os.setgid(65534)
 os.setuid(65534)
 agent = Agent(Client(sys.argv[1], "a-1"), "a-1")
+stream = _UnixHTTPConnection(sys.argv[1], timeout=5)
+stream.request("GET", "/v1/events", headers={"X-Agent-Id": "a-1"})
+response = stream.getresponse()
+assert response.status == 200 and response.getheader("Content-Type") == "text/event-stream"
 print(agent.tool("read_file", path="src/demo")["handle"])
-try:
-    agent.tool("git_push")
-except TianshuError as err:
-    assert err.status == 403 and "明确禁止" in err.message, err
-else:
-    raise AssertionError("git_push 应被拒绝")
+for name, args, status, reason in (
+    ("git_push", {}, 403, "明确禁止"),
+    ("bash", {"cmd": "true"}, 503, "未就绪"),
+):
+    try:
+        agent.tool(name, **args)
+    except TianshuError as err:
+        assert err.status == status and reason in err.message, err
+    else:
+        raise AssertionError(f"{name} 应返回 {status}")
+for kind in ("tool.call", "policy.deny", "tool.call"):
+    event_id = response.readline().decode().strip()
+    data = response.readline().decode()
+    assert data.startswith("data: ") and response.readline() == b"\n"
+    event = json.loads(data[6:])
+    assert event_id == f"id: {event['seq']}" and event["kind"] == kind
+    print(data[6:].strip())
+stream.close()
 `, socket)
 	cmd.Env = append(os.Environ(), "PYTHONPATH=../../sdk/python")
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
@@ -145,7 +163,11 @@ else:
 	if err := <-done; !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("结束监听: %v", err)
 	}
-	handle := strings.TrimSpace(string(out))
+	output := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(output) != 4 {
+		t.Fatalf("应收到一个句柄和三个事件: %s", out)
+	}
+	handle := output[0]
 	seg, ok := tools.Results.Get(handle)
 	if !ok || seg.Blob != content || seg.Owner != "a-1" || seg.Kind != ctxmgr.ToolOut {
 		t.Fatalf("结果句柄 %q 对应段 %+v", handle, seg)
@@ -155,14 +177,21 @@ else:
 		t.Fatal(err)
 	}
 	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
-	if len(lines) != 2 || bytes.Contains(raw, []byte(content[:12])) || bytes.Contains(raw, []byte(host)) {
+	if len(lines) != 3 || bytes.Contains(raw, []byte(content[:12])) || bytes.Contains(raw, []byte(host)) {
 		t.Fatalf("不符合预期的审计内容: %s", raw)
 	}
-	for i, kind := range []string{"tool.call", "policy.deny"} {
+	for i, want := range []struct{ kind, tool, outcome string }{
+		{"tool.call", "read_file", "ok"}, {"policy.deny", "git_push", "denied"}, {"tool.call", "bash", "unavailable"},
+	} {
 		var e obs.Event
-		if err := json.Unmarshal(lines[i], &e); err != nil || e.Kind != kind || e.Agent != "a-1" || e.Data["role"] != "coder" {
+		if err := json.Unmarshal(lines[i], &e); err != nil || e.Kind != want.kind || e.Agent != "a-1" ||
+			e.Data["role"] != "coder" || e.Data["tool"] != want.tool || e.Data["outcome"] != want.outcome {
 			t.Fatalf("审计: %s (%v)", lines[i], err)
 		}
+		var live obs.Event
+		if err := json.Unmarshal([]byte(output[i+1]), &live); err != nil || live.Seq != uint64(i+1) || !reflect.DeepEqual(e, live) {
+			t.Fatalf("实时事件与审计记录不一致: %s / %s (%v)", output[i+1], lines[i], err)
+		}
 	}
-	t.Logf("普通用户 SDK 经 Unix socket 取得句柄 %s，git_push 返回 403；两条审计均已核对", handle)
+	t.Logf("普通用户 SDK 读取成功（句柄 %s），git_push 返回 403，缺少 L3 时 bash 返回 503。三条 SSE 事件与磁盘审计逐条一致", handle)
 }

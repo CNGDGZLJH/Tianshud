@@ -3,8 +3,8 @@
 //
 // 负责人：刘金河。
 // 状态：待冻结（11 月 20 日冻结，之后只加接口、加字段，不改名、不删）。
-// 第 1 周已实现 agents 全生命周期 + tasks 子集；llm/tool/ctx/bus/board/events
-// 仍返回 501，由第 2 周起各模块（gateway/ctxmgr/bus）做好后替换处理函数。
+// 已接入 Agent 生命周期、任务子集、通信总线、工具调用和实时事件。
+// 模块未装配时，相应路由返回 501。
 //
 // 路由表 Routes / 错误类型 Error 见 types.go（附录 A 约定，冻结后只加不改）。
 //
@@ -27,18 +27,20 @@ import (
 	"tianshu/internal/acb"
 	"tianshu/internal/bus"
 	"tianshu/internal/lifecycle"
+	"tianshu/internal/obs"
 	"tianshu/internal/sched"
 	"tianshu/internal/store"
 )
 
 // Server 是 HTTP 接口，汇集要暴露的后端（构造后只读）。
 type Server struct {
-	mux   *http.ServeMux
-	LC    *lifecycle.Manager
-	SC    *sched.Sched
-	ST    *store.Store
-	Bus   bus.Bus
-	Tools *ToolService
+	mux    *http.ServeMux
+	LC     *lifecycle.Manager
+	SC     *sched.Sched
+	ST     *store.Store
+	Bus    bus.Bus
+	Tools  *ToolService
+	Events *obs.Hub
 }
 
 // NewServer 注册全部路由（桩模式：依赖为 nil，所有业务接口返回 501）。
@@ -54,6 +56,7 @@ func NewServerWithDeps(lc *lifecycle.Manager, sc *sched.Sched, st *store.Store, 
 		"POST /v1/agents":             s.createAgent,
 		"GET /v1/agents/{id}":         s.getAgent,
 		"POST /v1/agents/{id}/tool":   s.runTool,
+		"GET /v1/events":              s.streamEvents,
 		"POST /v1/agents/{id}/signal": s.signalAgent,
 		"GET /v1/agents/{id}/wait":    s.waitAgent,
 		"POST /v1/tasks":              s.createTask,

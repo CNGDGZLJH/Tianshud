@@ -27,6 +27,7 @@ import (
 	"tianshu/internal/config"
 	"tianshu/internal/lifecycle"
 	"tianshu/internal/lifecycle/supervisor"
+	"tianshu/internal/obs"
 	"tianshu/internal/sched"
 	"tianshu/internal/store"
 	"tianshu/internal/version"
@@ -136,7 +137,8 @@ func run(cfgPath string, inputs []string) error {
 		return fmt.Errorf("bus: %w", err)
 	}
 	srv := api.NewServerWithDeps(lc, sc, st, mb)
-	toolService, closeTools, err := openTools(cfg, st, inputs)
+	srv.Events = obs.NewHub()
+	toolService, closeTools, err := openTools(cfg, st, inputs, srv.Events)
 	if err != nil {
 		return err
 	}

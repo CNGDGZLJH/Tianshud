@@ -19,7 +19,7 @@ import (
 )
 
 // openTools 在服务启动时固定输入句柄，HTTP 请求没有指定宿主文件的入口。
-func openTools(cfg *config.Config, st *store.Store, assignments []string) (*api.ToolService, func(), error) {
+func openTools(cfg *config.Config, st *store.Store, assignments []string, events *obs.Hub) (*api.ToolService, func(), error) {
 	dir := cfg.PoliciesDir
 	if dir == "" {
 		dir = "policies"
@@ -81,6 +81,6 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string) (*api.
 	return &api.ToolService{
 		Executor: &policy.Executor{Policies: policies, Tools: map[string]policy.ToolBuilder{"read_file": policy.BuildReadFile},
 			Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs}}},
-		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, nil),
+		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
 	}, closeAll, nil
 }
