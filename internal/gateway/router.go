@@ -41,16 +41,18 @@ type Request struct {
 	Messages  []Message // 拼好的上下文
 	MaxTokens int       // 回复的最大 token 数，0 表示由后端决定
 	EstTokens int64     // 令牌桶按它预扣；0 表示按 Messages 估计
+	Tools     []string  // 本轮可用的工具名，按 OpenAI 格式声明给后端
 	Prefix    []string  // 前缀段 ID 序列，留给缓存亲和（第 3 周），现在不用
 }
 
 // Result 是一次调用的结果。
 type Result struct {
-	Text    string
-	Usage   Usage
-	Backend string
-	Queued  time.Duration // 在网关里排队的时间
-	Latency time.Duration // 后端处理的时间
+	Text     string
+	ToolCall *ToolCall // 后端原生的 tool_calls 优先，没有时按文本约定解析 Text；不调用工具时为 nil
+	Usage    Usage
+	Backend  string
+	Queued   time.Duration // 在网关里排队的时间
+	Latency  time.Duration // 后端处理的时间
 }
 
 // Account 是累计用量，字段和 ACB.Usage 里模型调用的那几项对应。
@@ -169,7 +171,7 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	sent := time.Now()
-	resp, err := l.backend.Chat(ctx, ChatRequest{Messages: req.Messages, MaxTokens: req.MaxTokens})
+	resp, err := l.backend.Chat(ctx, ChatRequest{Messages: req.Messages, MaxTokens: req.MaxTokens, Tools: toolDefs(req.Tools)})
 	latency := time.Since(sent)
 	if err != nil {
 		release(est)
@@ -179,7 +181,14 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 	release(resp.Usage.PromptTokens + resp.Usage.CompletionTokens)
 	g.charge(req.Agent, resp.Usage)
 	g.publish(req.Agent, name, resp.Usage, queued, latency, nil)
-	return &Result{Text: resp.Text(), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency}, nil
+	out := &Result{Text: resp.Text(), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency}
+	if len(resp.Choices) > 0 {
+		out.ToolCall = nativeToolCall(resp.Choices[0].Message)
+	}
+	if out.ToolCall == nil {
+		out.ToolCall = ParseToolCall(out.Text)
+	}
+	return out, nil
 }
 
 func (g *Gateway) checkBudget() error {

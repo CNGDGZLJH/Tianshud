@@ -23,6 +23,28 @@ import (
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// ToolCalls 是后端原生的工具调用（OpenAI 格式；vLLM 开了工具调用解析、DeepSeek 都这样返回），只出现在回复里。
+	ToolCalls []NativeToolCall `json:"tool_calls,omitempty"`
+}
+
+// NativeToolCall 是 OpenAI 格式的一次工具调用，Arguments 是 JSON 字符串。
+type NativeToolCall struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// ToolDef 是请求里 OpenAI 格式的工具声明。
+type ToolDef struct {
+	Type     string `json:"type"` // 固定为 function
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
 }
 
 // ChatRequest 是发给后端的请求。
@@ -31,6 +53,7 @@ type ChatRequest struct {
 	Messages    []Message `json:"messages"`
 	Temperature float64   `json:"temperature"`
 	MaxTokens   int       `json:"max_tokens,omitempty"`
+	Tools       []ToolDef `json:"tools,omitempty"`
 }
 
 // Usage 是用量。prompt_cache_hit_tokens、prompt_cache_miss_tokens 的字段名和 DeepSeek API 一致。
