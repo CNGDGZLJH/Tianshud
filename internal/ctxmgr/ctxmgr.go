@@ -53,16 +53,19 @@ type View struct {
 
 // Manager 管理全部段。并发安全。
 type Manager struct {
-	mu   sync.Mutex
-	segs map[string]*Segment
-	seq  uint64
+	mu    sync.Mutex
+	segs  map[string]*Segment
+	seq   uint64
+	views map[string]*View // 每个 Agent 当前的视图，ViewOf、AppendTo 用
 }
 
 // Message 是拼好的一条消息（OpenAI messages 格式）。
 type Message struct{ Role, Content string }
 
 // NewManager 新建一个只放内存的管理器。
-func NewManager() *Manager { return &Manager{segs: map[string]*Segment{}} }
+func NewManager() *Manager {
+	return &Manager{segs: map[string]*Segment{}, views: map[string]*View{}}
+}
 
 // Put 新建一个段并返回段 ID；内容相同的段只存一份。role 是拼成消息时的角色。
 func (m *Manager) Put(kind Kind, role, owner, content string) string {
@@ -105,6 +108,55 @@ func (m *Manager) NewView(agent string, budget int) *View {
 func (m *Manager) Append(v *View, ids ...string) (*View, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendLocked(v, ids...)
+}
+
+// ViewOf 返回 Agent 当前的视图；还没有时返回一个空视图（预算 0 表示不限）。
+// 模型调用（POST /v1/agents/{id}/llm）按它拼 prompt。
+func (m *Manager) ViewOf(agent string) *View {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.views[agent]; ok {
+		return v
+	}
+	return m.NewView(agent, 0)
+}
+
+// AppendTo 把段追加进 Agent 当前的视图，新版本成为当前视图。
+func (m *Manager) AppendTo(agent string, ids ...string) (*View, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.views[agent]
+	if !ok {
+		cur = m.NewView(agent, 0)
+	}
+	nv, err := m.appendLocked(cur, ids...)
+	if err != nil {
+		return nil, err
+	}
+	m.views[agent] = nv
+	return nv, nil
+}
+
+// InView 判断段是否在 Agent 当前的视图里（6.7 节：段的读权限跟着视图走）。
+func (m *Manager) InView(agent, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.views[agent]; ok {
+		for _, r := range v.Refs {
+			if r == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Role 返回段拼成消息时的角色（system、user、assistant、tool）。
+func (s Segment) Role() string { return s.role }
+
+// appendLocked 是 Append 的实现。调用方持锁。
+func (m *Manager) appendLocked(v *View, ids ...string) (*View, error) {
 	for _, id := range ids {
 		if _, ok := m.segs[id]; !ok {
 			return nil, fmt.Errorf("ctxmgr: 段 %s 不存在", id)
