@@ -102,7 +102,17 @@ func TestLLMCall(t *testing.T) {
 	if sent := (*got)[1]; len(sent) != 3 || sent[2].Role != "assistant" || !strings.Contains(sent[2].Content, "read_file") {
 		t.Fatalf("上一轮回复应当进了视图：%+v", sent)
 	}
-	if u := gw.Usage("a-1"); u.LLMCalls != 2 || u.CachedTokens != 40 {
+	// 工具结果段（role=tool）发给后端时变成用户消息
+	if _, err := cm.AppendTo("a-1", cm.Put(ctxmgr.ToolOut, "tool", "a-1", "README 的内容")); err != nil {
+		t.Fatal(err)
+	}
+	if rec := llmPost(s, group, "a-1", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("第三次调用失败：%d %s", rec.Code, rec.Body)
+	}
+	if sent := (*got)[2]; sent[len(sent)-1].Role != "user" || !strings.Contains(sent[len(sent)-1].Content, "README 的内容") {
+		t.Fatalf("工具结果应当按用户消息发：%+v", sent)
+	}
+	if u := gw.Usage("a-1"); u.LLMCalls != 3 || u.CachedTokens != 60 {
 		t.Fatalf("网关记账不对：%+v", u)
 	}
 }

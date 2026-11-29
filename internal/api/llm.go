@@ -65,6 +65,10 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 	view := svc.Ctx.ViewOf(id)
 	msgs := make([]gateway.Message, 0, len(view.Refs)+1)
 	for _, m := range svc.Ctx.Assemble(view) {
+		if m.Role == "tool" {
+			// 工具结果段没有 tool_call_id，OpenAI 格式的后端不收 role=tool 的游离消息，按用户消息发
+			m = ctxmgr.Message{Role: "user", Content: "工具结果：\n" + m.Content}
+		}
 		msgs = append(msgs, gateway.Message{Role: m.Role, Content: m.Content})
 	}
 	if len(msgs) == 0 {
@@ -76,7 +80,7 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := svc.Gateway.Call(r.Context(), gateway.Request{
 		Agent: id, Priority: a.Priority, Backend: req.Backend, Messages: msgs, MaxTokens: req.MaxTokens,
-		Prefix: view.Refs,
+		Tools: req.Tools, Prefix: view.Refs,
 	})
 	switch {
 	case errors.Is(err, gateway.ErrTokenBudget):
@@ -89,7 +93,11 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if _, err := svc.Ctx.AppendTo(id, svc.Ctx.Put(ctxmgr.History, "assistant", id, res.Text)); err != nil {
+	hist := res.Text
+	if hist == "" && res.ToolCall != nil {
+		hist = res.ToolCall.History()
+	}
+	if _, err := svc.Ctx.AppendTo(id, svc.Ctx.Put(ctxmgr.History, "assistant", id, hist)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -99,5 +107,5 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, llmResp{Text: res.Text, ToolCall: gateway.ParseToolCall(res.Text), Usage: res.Usage, Backend: res.Backend})
+	writeJSON(w, http.StatusOK, llmResp{Text: res.Text, ToolCall: res.ToolCall, Usage: res.Usage, Backend: res.Backend})
 }
