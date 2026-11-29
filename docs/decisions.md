@@ -50,6 +50,15 @@
 - **`TIANSHU_AGENT_ID`**：3.4 节说 Agent 的环境变量里有自己的 ID，`lifecycle` 原来没有设置，SDK 的 `rt.self()` 会失败；`Spawn` 和 `Restart` 起进程时补上（`TIANSHU_SOCK` 从 tianshud 的环境继承）。
 - **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现。
 
+## 2026-11-29 3090 上的 vLLM（安南）
+
+规划书 2.1、6.8 节和 6.9 节第 7 步没写到的细节：
+
+- **端口**：3090 上的 `127.0.0.1:8000` 已被别人的服务占用，vLLM 改听 `127.0.0.1:18000`；开发机这边仍是 `127.0.0.1:8000`（`configs/dev.yaml` 不变），转发时把本机 8000 接到远端 18000。
+- **按需起停**：3090 多人共用，不长期占卡。`scripts/vllm-3090.sh start` 挑空闲显存最多的卡，`--gpu-memory-utilization` 取 0.6 和“剩余显存的 85%”中较小的；用完 `stop`。
+- **默认打开工具调用**（`--enable-auto-tool-choice --tool-call-parser hermes`）：SDK 的 `llm(ctx, tools=...)` 会带 `tools`，不开的话 vLLM 返回 400。
+- **前缀缓存指标按块计**：0.8.5 的 `vllm:gpu_prefix_cache_hits_total` 是命中的 KV 块数（一块 16 token），和模拟服务、DeepSeek 返回的命中 token 数不是一个单位；比较时乘块大小（`bench/vllm_metrics.py` 的 `prefix_hit_tokens`）。
+
 ## 待定
 
 - [ ] 内核路线（一、二、三）：刘金河，11 月 20 日前定（规划书 2.3 节）
