@@ -5,7 +5,16 @@
 返回的 usage 里带 prompt_cache_hit_tokens、prompt_cache_miss_tokens，字段名和 DeepSeek API 一致。
 
 用法：python3 mock_llm.py --port 8900 --script scripts/coder.json（在 tools/ 下运行）
-      加 --no-delay 不模拟延迟（单元测试用）。
+      加 --no-delay 不模拟延迟（单元测试用）。--script 可以给好几次。
+
+剧本有两种写法：
+  1. JSON 数组：每个元素是一次回复，所有请求共用一个计数器，按顺序轮着给（最早的写法）。
+  2. JSON 对象 {"role": 角色, "rules": [{"when": [子串...], "replies": [回复...]}, ...]}：
+     请求的 prompt 里含有 when 的全部子串时用这条规则；第几条回复由对话里已有几条
+     assistant 消息决定（第 0 条起，超出时给最后一条）。这样同一个角色在几个任务里、
+     几个任务并发跑，回复都是确定的。场景一每个角色一个这样的文件（tools/scripts/swe_*.json）。
+  回复是字符串时原样给；是对象时（例如 {"tool": "read_file", "args": {...}}）转成 JSON 字符串给，
+  网关把这种回复解析成工具调用。
 
 负责人：安南。
 """
@@ -48,8 +57,32 @@ class PrefixCache:
         return min(ntok(prompt[:hit_chars]) if hit_chars else 0, total), total
 
 
+def pick_rule(rules, prompt):
+    """返回 prompt 命中的第一条规则，没有命中返回 None。"""
+    for r in rules:
+        if all(w in prompt for w in r.get("when", [])):
+            return r
+    return None
+
+
+def load_scripts(paths):
+    """读若干剧本文件，返回 (按顺序给的回复列表, 规则列表)。"""
+    seq, rules = [], []
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            seq.extend(data)
+        elif isinstance(data, dict) and isinstance(data.get("rules"), list):
+            rules.extend(data["rules"])
+        else:
+            raise ValueError(f"{path}：剧本应当是 JSON 数组，或带 rules 的 JSON 对象")
+    return seq, rules
+
+
 class Handler(BaseHTTPRequestHandler):
     script = ["好的，任务完成。"]
+    rules = []
     delay = True
     cache = PrefixCache()
     turn = 0
@@ -66,10 +99,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400, f"请求格式不对：{e}")
             return
         hit, total = Handler.cache.hits(prompt)
+        rule = pick_rule(Handler.rules, prompt)
         with Handler.turn_lock:
-            reply = Handler.script[Handler.turn % len(Handler.script)]
+            if rule is None:
+                reply = Handler.script[Handler.turn % len(Handler.script)]
+            else:
+                n = sum(1 for m in body["messages"] if m.get("role") == "assistant")
+                reply = rule["replies"][min(n, len(rule["replies"]) - 1)]
             Handler.turn += 1
             turn = Handler.turn
+        if not isinstance(reply, str):
+            reply = json.dumps(reply, ensure_ascii=False)
         out = ntok(reply)
         if Handler.delay:
             time.sleep(((total - hit) * PREFILL_MS_PER_TOK + out * DECODE_MS_PER_TOK) / 1000)
@@ -97,9 +137,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host="127.0.0.1", port=8900, script=None, delay=True):
+def make_server(host="127.0.0.1", port=8900, script=None, delay=True, rules=None):
     """建一个服务（不启动），测试里用 port=0 让系统挑端口。"""
     Handler.script = script or ["好的，任务完成。"]
+    Handler.rules = rules or []
     Handler.delay = delay
     Handler.cache = PrefixCache()
     Handler.turn = 0
@@ -110,14 +151,11 @@ def main():
     ap = argparse.ArgumentParser(description="模拟模型服务")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8900)
-    ap.add_argument("--script", help="JSON 数组，每个元素是一次回复")
+    ap.add_argument("--script", action="append", default=[], help="剧本文件，可以给好几次（写法见文件开头）")
     ap.add_argument("--no-delay", action="store_true", help="不模拟延迟")
     a = ap.parse_args()
-    script = None
-    if a.script:
-        with open(a.script, encoding="utf-8") as f:
-            script = json.load(f)
-    srv = make_server(a.host, a.port, script, delay=not a.no_delay)
+    script, rules = load_scripts(a.script)
+    srv = make_server(a.host, a.port, script or None, delay=not a.no_delay, rules=rules)
     print(f"mock_llm 监听 http://{a.host}:{srv.server_address[1]}/v1", flush=True)
     try:
         srv.serve_forever()

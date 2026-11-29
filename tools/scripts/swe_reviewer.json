@@ -1,0 +1,51 @@
+{
+  "role": "reviewer",
+  "rules": [
+    {
+      "when": [
+        "【角色：reviewer】",
+        "【任务：humanize-001】"
+      ],
+      "replies": [
+        "通过：只改了一个比较符号，issue 里的两种情况都覆盖到了，相邻的值不受影响。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：reviewer】",
+        "【任务：humanize-002】"
+      ],
+      "replies": [
+        "打回：int(float(value)) 会把小数部分截掉，传字符串 '1536.5' 和传 float 1536.5 的结果不一致，请直接用 float(value)，和非字符串的分支保持一致。",
+        "通过：现在字符串和数值走同样的浮点计算，测试覆盖了小数和科学计数法。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：reviewer】",
+        "【任务：humanize-003】"
+      ],
+      "replies": [
+        "通过：特殊情况列表恢复成 11、12、13，其余后缀不变。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：reviewer】",
+        "【任务：toolz-001】"
+      ],
+      "replies": [
+        "通过：补上了 IndexError，no_default=True 时仍然把异常抛出去。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：reviewer】",
+        "【任务：toolz-002】"
+      ],
+      "replies": [
+        "通过：默认值改回哨兵，显式传 default 的行为不变。"
+      ]
+    }
+  ]
+}

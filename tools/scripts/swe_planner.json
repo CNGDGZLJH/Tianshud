@@ -1,0 +1,115 @@
+{
+  "role": "planner",
+  "rules": [
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-001】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def naturalsize",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/filesize.py"
+          }
+        },
+        "问题在 humanize/filesize.py 的 naturalsize：字节数正好等于进制（1000 或 1024）时，走进了按 Bytes 显示的分支，那里的比较应当是严格小于。Coder 改这个比较；Tester 验证 1000、1024（binary、gnu）、999、1001 和负数。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-002】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def naturalsize",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/filesize.py"
+          }
+        },
+        "问题在 humanize/filesize.py 的 naturalsize：传入字符串时用 int() 转换，带小数点或科学计数法的字符串转不了。应当和传入 float 时一致，按浮点数处理。Tester 验证 '1536.5'、'2e6'、'4096' 三种字符串。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-003】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def ordinal",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        "问题在 humanize/number.py 的 ordinal：11、12、13 结尾的数都应当用 th，现在的特殊情况列表漏了 13。Coder 把 13 加回去；Tester 验证 13、113、213 和 1、2、3、11、12、21、22、23。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-001】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def get_in",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        "问题在 toolz/dicttoolz.py 的 get_in：取值失败时只捕获了 KeyError 和 TypeError，列表下标越界的 IndexError 没有捕获，所以不返回默认值。Coder 把 IndexError 加进捕获的异常；Tester 验证下标越界返回默认值、no_default=True 时仍然抛出。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-002】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def get(",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        "问题在 toolz/itertoolz.py 的 get：default 参数的默认值是 None，于是没传 default 时也走了返回默认值的分支。默认值应当是哨兵 no_default，表示没有默认值、要抛异常。Tester 验证越界下标抛 IndexError、缺失的键抛 KeyError、显式 default 仍然生效。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "role": "tester",
+  "rules": [
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-001】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import naturalsize\nassert naturalsize(1000) == '1.0 kB', naturalsize(1000)\nassert naturalsize(1024, binary=True) == '1.0 KiB'\nassert naturalsize(1024, gnu=True) == '1.0K'\nassert naturalsize(999) == '999 Bytes'\nassert naturalsize(-1000) == '-1.0 kB'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-002】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import naturalsize\nassert naturalsize('1536.5') == '1.5 kB'\nassert naturalsize('2e6') == '2.0 MB'\nassert naturalsize('4096', binary=True) == '4.0 KiB'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。",
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import naturalsize\nassert naturalsize('1536.5') == '1.5 kB'\nassert naturalsize('2e6') == '2.0 MB'\nassert naturalsize('4096', binary=True) == '4.0 KiB'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-003】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import ordinal\nassert ordinal(13) == '13th', ordinal(13)\nassert ordinal(113) == '113th'\nassert [ordinal(n) for n in (1, 2, 3, 11, 12, 23)] == ['1st', '2nd', '3rd', '11th', '12th', '23rd']\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-001】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import get_in\nassert get_in(['rows', 5], {'rows': [1, 2]}, default=0) == 0\nassert get_in([0, 3], [[1, 2]]) is None\ntry:\n    get_in([0, 3], [[1, 2]], no_default=True)\nexcept IndexError:\n    pass\nelse:\n    raise AssertionError('no_default=True 时应当抛出 IndexError')\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-002】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import get\nfor ind, seq, exc in [(10, [1, 2], IndexError), ('z', {'a': 1}, KeyError)]:\n    try:\n        get(ind, seq)\n    except exc:\n        pass\n    else:\n        raise AssertionError(f'get({ind!r}, ...) 应当抛出 {exc.__name__}')\nassert get(10, [1, 2], default=-1) == -1\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    }
+  ]
+}
