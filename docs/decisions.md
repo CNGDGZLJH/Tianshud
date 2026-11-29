@@ -34,6 +34,22 @@
 2. 白板上的“多机：substrate”：我们的理解是对的，指 Google 开源的 Agent Substrate。天枢只做单机，把它作为多机方向的对照和“未来工作”。
 3. 初赛不需要现场演示。演示视频仍按第 11 章准备，作为答辩材料。
 
+## 2026-11-29 模型网关与模型调用接口（安南）
+
+规划书 4.6 节、第 4 章第 5 步没写到、由我定的地方（分支 `an/gateway`）：
+
+- **令牌桶**：容量等于 `tokens_per_min`，按每秒 `tokens_per_min/60` 匀速补充，启动时是满的。排队时按预估 token 数预扣（prompt 按 `ctxmgr.EstimateTokens` 同样的规则估计，加上 `max_tokens`），回复到了再按 `usage` 的实际输入加输出补扣或退回，所以桶可以暂时为负。一个请求比整个桶还大时，等桶满就放行，不会永远等下去。`max_inflight`、`tokens_per_min` 为 0 表示不限。
+- **优先级出队**：同一后端的队列按 `ACB.Priority` 从高到低，同优先级先来先发；严格按队头放行，队头放不下（并发满了或令牌不够）后面的也不插队，免得关键路径上的大请求被低优先级的小请求饿死。
+- **全局 token 上限** `max_tokens`：计入上限的是全部后端累计的输入加输出 token；已用量达到上限后新请求一律拒绝，接口返回 429。排队期间用完上限的，放行时再查一次。后端出错的调用不记用量。
+- **记账**：`prompt_cache_hit_tokens`（DeepSeek、模拟服务）记为缓存命中；vLLM 用 OpenAI 格式的 `prompt_tokens_details.cached_tokens`，也认。每次成功调用累加到 `ACB.Usage` 的 `prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`。
+- **密钥缺失**：`api_key_env` 指的环境变量没设时，该后端照样建好，调用时返回“缺哪个环境变量”的错误，不影响 tianshud 启动。
+- **工具调用的回复格式**：后端都按纯文本回复。整个回复（可以包在 ```` ```json ```` 代码块里）是一个带非空字符串字段 `"tool"` 的 JSON 对象时，视为工具调用 `{"tool": 名字, "args": {参数}}`，其余都是正文。请求里带了 `tools` 时，网关在 messages 最后附一条系统消息说明可用工具和这个格式；放在最后是为了不打断各 Agent 共享的前缀（6.4 节）。原生 function calling 以后需要再加。
+- **视图怎么变**：模型的回复存成 `History` 段追加进调用者的视图（代码 3.2 里 Agent 只追加工具结果，回复由 tianshud 记）。请求体可以带 `messages`，先作为 `History` 段追加进视图再拼 prompt。`ctxmgr` 现在用内存记每个 Agent 的当前视图（`ViewOf`、`AppendTo`），持久化按 6.9 节第 2 步做。
+- **状态**：Agent 发模型调用时，不在 THINKING 的先经 `lifecycle.Transit` 转到 THINKING（READY→THINKING、ACTING→THINKING），回复后保持 THINKING，接下来由工具调用或退出改变状态。
+- **上下文接口的最小实现**：SDK 的 `ctx.append` 要用 `POST /v1/ctx/segments` 和 `POST /v1/agents/{id}/ctx`，M1 离不开，所以一起接上（只放内存）。新建段的请求体 `{"role", "content", "kind"}`，`kind` 取 `system`、`shared`、`task`、`history`、`tool`、`summary`，不写时 `role` 为 `system` 的算 `system`，其余算 `history`；返回 `{"id", "tokens"}`。视图操作现在只支持 `{"op": "map", "refs": [...]}`，返回 `{"version", "refs"}`，`unmap`、`compress` 返回 501。`GET /v1/ctx/segments/{id}` 只能读自己视图里有的段，否则 403（6.7 节）。三个接口都只能由 Agent 自己调用。
+- **`TIANSHU_AGENT_ID`**：3.4 节说 Agent 的环境变量里有自己的 ID，`lifecycle` 原来没有设置，SDK 的 `rt.self()` 会失败；`Spawn` 和 `Restart` 起进程时补上（`TIANSHU_SOCK` 从 tianshud 的环境继承）。
+- **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现。
+
 ## 待定
 
 - [ ] 内核路线（一、二、三）：刘金河，11 月 20 日前定（规划书 2.3 节）

@@ -32,6 +32,46 @@
 | GET | `/v1/board/{key}` | 黑板读 | 刘金河 |
 | GET | `/v1/events` | SSE 事件流：状态转换、工具调用、资源事件 | 王浩 |
 
+## 接口说明
+
+### POST `/v1/agents/{id}/llm`（安南）
+
+模型调用。只能由 Agent 自己调用（`X-Agent-Id` 和对端进程所在的 cgroup 都要对得上）。tianshud 把调用者的上下文视图拼成 messages，经模型网关排队（按后端限流、按 Agent 优先级出队）发给后端，记账后返回。
+
+请求体（字段都可以省略）：
+
+```json
+{
+  "tools": ["read_file", "bash"],
+  "messages": [{"role": "user", "content": "先读 README"}],
+  "backend": "mock",
+  "max_tokens": 512
+}
+```
+
+- `tools`：本轮可用的工具名。不为空时，网关在 messages 最后附一条系统消息，告诉模型有哪些工具、按下面的格式调用。
+- `messages`：新消息，先存成段追加进视图，再拼 prompt。SDK 一般不带，内容用 `ctx.append` 提前放进视图。
+- `backend`：指定后端（配置 `gateway.backends` 里的名字），不写用 `gateway.default`。
+- `max_tokens`：回复的最大 token 数，不写由后端决定。
+
+响应体：
+
+```json
+{
+  "text": "{\"tool\": \"read_file\", \"args\": {\"path\": \"README.md\"}}",
+  "tool_call": {"name": "read_file", "args": {"path": "README.md"}},
+  "usage": {"prompt_tokens": 812, "completion_tokens": 18, "total_tokens": 830,
+            "prompt_cache_hit_tokens": 640, "prompt_cache_miss_tokens": 172},
+  "backend": "mock"
+}
+```
+
+- `text`：模型回复的原文。回复会存成历史段追加进调用者的视图。
+- `tool_call`：模型要求的工具调用；模型不调用工具时为 `null`。**解析约定**：整个回复（去掉首尾空白，可以包在 ```` ```json ```` 代码块里）是带非空字符串字段 `"tool"` 的 JSON 对象时，视为工具调用 `{"tool": 名字, "args": {参数}}`，`args` 省略时为 `{}`；其余都是普通文本。模拟服务的剧本按这个格式写工具调用。
+- `usage`：后端返回的用量，字段名和 DeepSeek API 一致。同时累加进 ACB 的 `usage`（`prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`），并发一条 `llm.call` 事件。
+
+错误：403 调用方不是这个 Agent；400 请求格式不对、视图为空或后端不存在；409 Agent 当前状态不能发模型调用（例如 SUSPENDED）；429 全局 token 上限（`gateway.max_tokens`）已用完；502 后端出错；501 tianshud 没装模型网关。
+
 ## 数据结构
 
 - ACB：`internal/acb/acb.go`（JSON 字段名就是结构体 tag）
