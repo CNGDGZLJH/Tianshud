@@ -2,8 +2,10 @@
 // 按后端限流、按优先级出队、KV 准入、缓存亲和，并统计用量。
 //
 // 负责人：安南。
-// 骨架：后端接口和一个 OpenAI 兼容后端（模拟服务、DeepSeek、vLLM 都是这个协议）；
-// 排队、限流、亲和在第 1 周补上。
+// 三个后端（模拟服务、DeepSeek、vLLM）都走 OpenAI 兼容协议（OpenAIBackend）。
+// 第 1 周（第 4 章第 5 步）：按后端限流（并发数、每分钟 token 数的令牌桶）、
+// 按 Agent 优先级出队、用量记账和全局 token 上限，见 router.go、lane.go。
+// KV 准入、缓存亲和第 3 周做，现在只留了接口（KVAdmission、Affinity、Request.Prefix）。
 package gateway
 
 import (
@@ -21,6 +23,28 @@ import (
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// ToolCalls 是后端原生的工具调用（OpenAI 格式；vLLM 开了工具调用解析、DeepSeek 都这样返回），只出现在回复里。
+	ToolCalls []NativeToolCall `json:"tool_calls,omitempty"`
+}
+
+// NativeToolCall 是 OpenAI 格式的一次工具调用，Arguments 是 JSON 字符串。
+type NativeToolCall struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// ToolDef 是请求里 OpenAI 格式的工具声明。
+type ToolDef struct {
+	Type     string `json:"type"` // 固定为 function
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
 }
 
 // ChatRequest 是发给后端的请求。
@@ -29,6 +53,7 @@ type ChatRequest struct {
 	Messages    []Message `json:"messages"`
 	Temperature float64   `json:"temperature"`
 	MaxTokens   int       `json:"max_tokens,omitempty"`
+	Tools       []ToolDef `json:"tools,omitempty"`
 }
 
 // Usage 是用量。prompt_cache_hit_tokens、prompt_cache_miss_tokens 的字段名和 DeepSeek API 一致。
@@ -38,6 +63,18 @@ type Usage struct {
 	TotalTokens           int64 `json:"total_tokens"`
 	PromptCacheHitTokens  int64 `json:"prompt_cache_hit_tokens"`
 	PromptCacheMissTokens int64 `json:"prompt_cache_miss_tokens"`
+	// PromptTokensDetails 是 OpenAI 格式的缓存命中数（vLLM 用它），DeepSeek 和模拟服务用 prompt_cache_hit_tokens。
+	PromptTokensDetails *struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
+}
+
+// CachedTokens 返回前缀缓存命中的 token 数，两种字段写法都认。
+func (u Usage) CachedTokens() int64 {
+	if u.PromptCacheHitTokens == 0 && u.PromptTokensDetails != nil {
+		return u.PromptTokensDetails.CachedTokens
+	}
+	return u.PromptCacheHitTokens
 }
 
 // ChatResponse 是后端的回复（只取我们用到的字段）。

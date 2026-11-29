@@ -14,9 +14,9 @@ gateway:
       base_url: http://127.0.0.1:8900/v1
       model: mock
       max_inflight: 16
-    - name: vllm          # 3090 上的 vLLM，经 SSH 端口转发到本机 8000
+    - name: vllm          # 3090 上的 vLLM，开发机经 ssh -L 8000:127.0.0.1:18000 转发到本机 8000
       base_url: http://127.0.0.1:8000/v1
-      model: ""           # 部署以后填模型名
+      model: qwen3-8b     # 3090 上 vLLM 的 --served-model-name
       max_inflight: 8
     - name: deepseek
       base_url: https://api.deepseek.com/v1

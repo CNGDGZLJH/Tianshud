@@ -69,3 +69,40 @@ func TestAppendUnknownSegment(t *testing.T) {
 		t.Fatal("映射不存在的段应当报错")
 	}
 }
+
+func TestAgentCurrentView(t *testing.T) {
+	m := NewManager()
+	if v := m.ViewOf("a-1"); len(v.Refs) != 0 || v.Agent != "a-1" {
+		t.Fatalf("新 Agent 的视图应当是空的：%+v", v)
+	}
+	sys := m.Put(System, "system", "", "你在天枢上运行。")
+	q := m.Put(History, "user", "a-1", "修一下这个 bug")
+	if _, err := m.AppendTo("a-1", q); err != nil {
+		t.Fatal(err)
+	}
+	v, err := m.AppendTo("a-1", sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur := m.ViewOf("a-1"); cur != v || len(cur.Refs) != 2 {
+		t.Fatalf("当前视图应当是最新版本：%+v", cur)
+	}
+	if msgs := m.Assemble(v); msgs[0].Role != "system" || msgs[1].Content != "修一下这个 bug" {
+		t.Fatalf("拼出来的消息不对：%+v", msgs)
+	}
+	if len(m.ViewOf("a-2").Refs) != 0 {
+		t.Fatal("别的 Agent 的视图不受影响")
+	}
+	if !m.InView("a-1", q) || m.InView("a-2", q) {
+		t.Fatal("InView 应当只认自己视图里的段")
+	}
+	if seg, _ := m.Get(sys); seg.Role() != "system" {
+		t.Fatalf("段的角色不对：%q", seg.Role())
+	}
+	if _, err := m.AppendTo("a-1", "不存在"); err == nil {
+		t.Fatal("追加不存在的段应当报错")
+	}
+	if len(m.ViewOf("a-1").Refs) != 2 {
+		t.Fatal("追加失败时当前视图不变")
+	}
+}

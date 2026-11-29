@@ -25,6 +25,7 @@ import (
 	"tianshu/internal/bus"
 	"tianshu/internal/cgroup"
 	"tianshu/internal/config"
+	"tianshu/internal/gateway"
 	"tianshu/internal/lifecycle"
 	"tianshu/internal/lifecycle/supervisor"
 	"tianshu/internal/obs"
@@ -144,6 +145,12 @@ func run(cfgPath string, inputs []string) error {
 	}
 	defer closeTools()
 	srv.Tools = toolService
+	// 模型网关（4.6 节）：与工具结果共用同一个上下文管理器，结果段才能映射进视图。
+	gw, err := gateway.New(cfg.Gateway, srv.Events)
+	if err != nil {
+		return fmt.Errorf("模型网关: %w", err)
+	}
+	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

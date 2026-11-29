@@ -18,12 +18,13 @@
 
 ## 二、第 1 周（11.23–11.29，M1 端到端）
 
-- [ ] **模型网关** `internal/gateway`（4.6 节，第 4 章第 5 步，1.5 天）
+- [x] **模型网关** `internal/gateway`（4.6 节，第 4 章第 5 步，1.5 天）：分支 `an/gateway`，做法见 `docs/decisions.md` 2026-11-29
   - [x] 后端接口 `Backend` 和 OpenAI 兼容后端
-  - [ ] 三个后端：DeepSeek、vLLM、模拟服务
-  - [ ] 按后端令牌桶限流（最大并发、每分钟 token 数）
-  - [ ] 按优先级出队（Agent 的 $p(t)$）
-  - [ ] 用量记账（读 `usage`）；全局 token 上限
+  - [x] 三个后端：DeepSeek、vLLM、模拟服务（vLLM 的模型名等部署后填进 `configs/dev.yaml`）
+  - [x] 按后端令牌桶限流（最大并发、每分钟 token 数）
+  - [x] 按优先级出队（Agent 的 $p(t)$）
+  - [x] 用量记账（读 `usage`）；全局 token 上限
+  - [x] 接通 `POST /v1/agents/{id}/llm`：视图拼 messages、解析工具调用、记进 ACB、发 `llm.call` 事件
 - [ ] **Python SDK**（代码 3.2）：接口已照书写好，等 tianshud 接口实现后联调
 - [ ] **场景一**：四个角色（Planner、Coder、Tester、Reviewer）和 5 个任务（第 9 章第 1 步，2 天）
 - [ ] 周末组织 M1 联调。验收：场景一 5 个任务在天枢上从头跑到尾（模拟服务加 L1 沙箱），`tsctl ps` 能看到 4 个 Agent 的状态变化

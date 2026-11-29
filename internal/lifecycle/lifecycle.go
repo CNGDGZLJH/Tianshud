@@ -6,6 +6,7 @@ package lifecycle
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -110,6 +111,8 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 
 	cmd := exec.Command(req.Cmd[0], req.Cmd[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
+	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
+	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
 	if err := cmd.Start(); err != nil {
 		_ = m.cg.Remove(id)
 		return nil, fmt.Errorf("spawn: start: %w", err)
@@ -340,6 +343,8 @@ func (m *Manager) Restart(id string) error {
 	defer func() { _ = f.Close() }()
 	cmd := exec.Command(a.Cmdline[0], a.Cmdline[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
+	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
+	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("restart: start: %w", err)
 	}
@@ -456,6 +461,24 @@ func (m *Manager) UpdateUsage(id string) {
 		}
 	}
 	_ = m.store.PutACB(a)
+}
+
+// AddLLMUsage 把一次模型调用的用量累加进 ACB.Usage 并落盘（模型网关记账，4.6 节）。
+func (m *Manager) AddLLMUsage(id string, prompt, cached, output int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.acbs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	a.Usage.PromptTokens += prompt
+	a.Usage.CachedTokens += cached
+	a.Usage.OutputTokens += output
+	a.Usage.LLMCalls++
+	if err := m.store.PutACB(a); err != nil {
+		return fmt.Errorf("lifecycle: 记模型用量 %s: %w", id, err)
+	}
+	return nil
 }
 
 // RefreshAll 对全部非终态 Agent 调 UpdateUsage。

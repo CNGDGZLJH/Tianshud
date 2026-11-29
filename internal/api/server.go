@@ -3,7 +3,7 @@
 //
 // 负责人：刘金河。
 // 状态：待冻结（11 月 20 日冻结，之后只加接口、加字段，不改名、不删）。
-// 已接入 Agent 生命周期、任务子集、通信总线、工具调用和实时事件。
+// 已接入 Agent 生命周期、任务子集、通信总线、工具调用、模型调用和实时事件。
 // 模块未装配时，相应路由返回 501。
 //
 // 路由表 Routes / 错误类型 Error 见 types.go（附录 A 约定，冻结后只加不改）。
@@ -40,6 +40,7 @@ type Server struct {
 	ST     *store.Store
 	Bus    bus.Bus
 	Tools  *ToolService
+	LLM    *LLMService
 	Events *obs.Hub
 }
 
@@ -56,6 +57,10 @@ func NewServerWithDeps(lc *lifecycle.Manager, sc *sched.Sched, st *store.Store, 
 		"POST /v1/agents":             s.createAgent,
 		"GET /v1/agents/{id}":         s.getAgent,
 		"POST /v1/agents/{id}/tool":   s.runTool,
+		"POST /v1/agents/{id}/llm":    s.callLLM,
+		"POST /v1/ctx/segments":       s.createSegment,
+		"GET /v1/ctx/segments/{id}":   s.getSegment,
+		"POST /v1/agents/{id}/ctx":    s.modifyView,
 		"GET /v1/events":              s.streamEvents,
 		"POST /v1/agents/{id}/signal": s.signalAgent,
 		"GET /v1/agents/{id}/wait":    s.waitAgent,
