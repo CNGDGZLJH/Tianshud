@@ -20,7 +20,7 @@ class Reviewer:
         if self.rejects > MAX_ROUNDS:
             me.send(team["planner"], f"放弃{tag}：打回 {MAX_ROUNDS} 次仍未通过", kind="reply")
             return
-        seg = ctx.append("user", f"【审查意见】{opinion}")
+        seg = ctx.append("user", f"【审查意见】{opinion}", kind="task")
         me.send(team["coder"], f"补丁打回，请按审查意见修改{tag}", refs=[seg])
 
 

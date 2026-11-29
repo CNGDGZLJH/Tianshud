@@ -134,3 +134,12 @@ def test_wait_timeout_param(me):
         tianshu.Agent(me.client, "a-2").wait(timeout_s=3)
     assert e.value.status == 408
     assert FakeBus.seen[-1][2] == {"timeout_s": "3"}
+
+
+def test_append_with_kind(me, monkeypatch):
+    sent = []
+    monkeypatch.setattr(me.client, "request", lambda m, p, b=None: sent.append((p, b)) or {"id": "seg:1"})
+    assert me.context().append("user", "issue 原文", kind="task") == "seg:1"
+    assert sent[0] == ("/v1/ctx/segments", {"role": "user", "content": "issue 原文", "kind": "task"})
+    me.context().append("user", "历史")
+    assert "kind" not in sent[2][1], "不给 kind 时不带这个字段，由 tianshud 按 role 定"

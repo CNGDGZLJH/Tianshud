@@ -26,9 +26,9 @@ def main() -> None:
     # 1. 读 issue、定位、写计划
     ctx = me.context()
     ctx.append("system", ROLE_PROMPTS["planner"])
-    issue_seg = ctx.append("user", task.prompt)
+    issue_seg = ctx.append("user", task.prompt, kind="task")
     plan, _ = think(me, ctx, ROLE_TOOLS["planner"])
-    plan_seg = ctx.append("user", f"【修复计划】{plan}")  # 计划单独成段，派活时只传句柄
+    plan_seg = ctx.append("user", f"【修复计划】{plan}", kind="task")  # 计划单独成段，派活时只传句柄
 
     # 2. 派生三个子 Agent（动态派生，依赖本任务；上下文按引用继承）
     team = {"planner": me.id, "task": tid}

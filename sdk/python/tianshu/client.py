@@ -207,9 +207,17 @@ class Context:
     def __init__(self, agent: Agent):
         self.agent = agent
 
-    def append(self, role: str, content: str) -> str:
-        """新建一个段（POST /v1/ctx/segments）并映射进自己的视图（POST /v1/agents/{id}/ctx），返回段 ID。"""
-        seg = self.agent.client.request("POST", "/v1/ctx/segments", {"role": role, "content": content})
+    def append(self, role: str, content: str, kind: str | None = None) -> str:
+        """新建一个段（POST /v1/ctx/segments）并映射进自己的视图（POST /v1/agents/{id}/ctx），返回段 ID。
+
+        kind 是段的类型（system、shared、task、history、tool、summary，见 docs/api.md），不给时由 tianshud
+        按 role 定（system 角色是 system，其余是 history）。要通过 refs 发给别人的段用 task：
+        history 是私有段，7.2 节规定默认不允许分享。
+        """
+        body = {"role": role, "content": content}
+        if kind:
+            body["kind"] = kind
+        seg = self.agent.client.request("POST", "/v1/ctx/segments", body)
         self.map([seg["id"]])
         return seg["id"]
 

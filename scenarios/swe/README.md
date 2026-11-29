@@ -123,10 +123,10 @@ bin/tsctl -sock /tmp/ts.sock ps
 
 ## 接入 tianshud 还差什么（2026-11-29）
 
-场景一在真 tianshud 上从头跑到尾，还要下面几样（括号里是负责人）。前三项缺任何一项，Planner 都起不来：
+场景一在真 tianshud 上从头跑到尾，还要下面几样（括号里是负责人）。第 1 项不做，Planner 起不来：
 
 1. **任务启动 Agent 程序**（刘金河）：`cmd/tianshud` 的 `taskStarter` 现在给任务起 `sleep`。`run.py` 在 `POST /v1/tasks` 里多带了 `program`（Agent 程序的 argv）和 `workdir`（库的工作目录）两个字段，需要 tianshud 照 `program` 启动、把 ACB 的 `task_id` 设成这个任务、任务的 `agent_id` 回填。这两个是新加的请求字段，要三人同意后写进 `docs/api.md`。
-2. **给 Agent 进程传环境变量**（刘金河）：`lifecycle.Spawn` 没有设置 `TIANSHU_SOCK`、`TIANSHU_AGENT_ID`，SDK 的 `rt.self()` 读不到自己的 ID。`POST /v1/agents` 派生的子 Agent 也一样。
-3. **`/v1/agents/{id}/llm` 和 `/v1/ctx/*`**（安南，`an/gateway` 分支在做）：场景一依赖两条约定，需要和网关对齐：模型回复由 tianshud 追加进 Agent 的视图（剧本按视图里 assistant 消息的条数挑回复）；回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用，`/llm` 返回 `tool_call`。
-4. **工具**（王浩）：现在只装配了 `read_file`，而且只能读启动时 `-tool-input` 指定的文件。场景一要 `list_dir`、`grep`、`read_file`、`bash`，在 `workdir`（沙箱里的 `/work/repo`）里执行；`policies/` 里还要有 planner、tester、reviewer 的能力表（现在只有 coder）。`bash` 在 coder 能力表里是 L3，M1 用 L1 跑需要在能力表里调。
-5. **状态联动**（刘金河）：总线的等待回调把 Agent 从 THINKING 改成 WAITING；Agent 在 READY 时调 `recv`，按表 3.1 READY 不能直接到 WAITING，状态不变。`tsctl ps` 要看到 WAITING，需要 `/llm` 结束时 Agent 留在 THINKING，或者表 3.1 补 READY→WAITING 的边。
+2. **工具**（王浩）：现在只装配了 `read_file`，而且只能读启动时 `-tool-input` 指定的文件。场景一要 `list_dir`、`grep`、`read_file`、`bash`，在 `workdir`（沙箱里的 `/work/repo`）里执行；`policies/` 里还要有 planner、tester、reviewer 的能力表（现在只有 coder）。`bash` 在 coder 能力表里是 L3，M1 用 L1 跑需要在能力表里调。
+3. **状态联动**（刘金河）：总线的等待回调把 Agent 从 THINKING 改成 WAITING；Agent 在 READY 时调 `recv`，按表 3.1 READY 不能直接到 WAITING，状态不变。`tsctl ps` 要看到 WAITING，需要 `/llm` 结束时 Agent 留在 THINKING，或者表 3.1 补 READY→WAITING 的边。
+
+已经解决的（`an/gateway`，MR !15，未合并）：`/v1/agents/{id}/llm` 和 `/v1/ctx/*` 已接通，模型回复存成历史段追加进视图，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用，和这里的剧本一致；tianshud 给 Agent 进程设了 `TIANSHU_AGENT_ID`。通过 refs 发给别人的段（issue、计划、审查意见）用 `kind="task"` 新建，因为 `history` 是私有段，7.2 节规定默认不允许分享。
