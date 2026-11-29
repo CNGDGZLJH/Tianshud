@@ -15,7 +15,7 @@ where = ["sdk/python"]
 include = ["tianshu*"]
 
 [tool.pytest.ini_options]
-testpaths = ["sdk/python/tests", "tools/tests", "bench/tests"]
+testpaths = ["sdk/python/tests", "tools/tests", "bench/tests", "scenarios/swe/tests"]
 pythonpath = ["sdk/python"]
 
 [tool.ruff]

@@ -1,0 +1,8 @@
+{
+  "id": "example-001",
+  "repo": "minicalc",
+  "issue": "mean([4]) 返回 0.0，我期望是 4.0。只有一个元素的列表算平均值好像都不对，两个以上的元素没问题。",
+  "bug_type": "边界条件",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}
