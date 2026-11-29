@@ -15,6 +15,14 @@
     child = me.spawn(role="tester", inherit_ctx=True, deps=[task.id])
     child.wait()
 
+通信原语照第 7 章表 7.1（信箱 send/recv，发布订阅 publish/subscribe，黑板 get/cas）：
+
+    me.send(child.id, "补丁已写好，请跑全部测试", refs=["seg:9f2c41"])
+    msg = me.recv(timeout_s=30)   # 阻塞；超时返回 None
+    board = me.board("swe-team")
+    value, version = board.get()
+    board.cas(version, {"coder": "a-2"})
+
 每个方法对应表 2.1 的哪个接口写在方法的说明里。请求体和响应体的字段在接口冻结时定稿，
 这里先按规划书正文的描述来写，定稿后照 docs/api.md 改。
 """
@@ -26,6 +34,7 @@ import json
 import os
 import socket
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +47,7 @@ class TianshuError(Exception):
     def __init__(self, status: int, message: str, path: str = ""):
         super().__init__(f"{status} {message} ({path})" if path else f"{status} {message}")
         self.status, self.message, self.path = status, message, path
+        self.version: int | None = None  # 黑板 cas 冲突（409）时是黑板上的当前版本
 
 
 class DaemonNotImplementedError(TianshuError):
@@ -78,7 +88,10 @@ class Client:
         if resp.status >= 400:
             msg = payload.get("error", "") if isinstance(payload, dict) else raw.decode(errors="replace")
             cls = DaemonNotImplementedError if resp.status == 501 else TianshuError
-            raise cls(resp.status, msg, f"{method} {path}")
+            err = cls(resp.status, msg, f"{method} {path}")
+            if isinstance(payload, dict) and "version" in payload:
+                err.version = int(payload["version"])  # 黑板 cas 冲突时带回当前版本
+            raise err
         return payload
 
 
@@ -108,6 +121,84 @@ class Reply:
     text: str = ""
     tool_call: ToolCall | None = None
     usage: dict = field(default_factory=dict)
+
+
+@dataclass
+class Message:
+    """总线上的一条消息（7.1 节的消息格式）。正文只放一句话，大的内容放在段里，refs 只带段 ID。"""
+
+    id: str = ""
+    from_: str = ""  # JSON 里叫 from（Python 关键字，这里加下划线）
+    to: str = ""
+    topic: str = ""
+    kind: str = "request"  # request、reply、notify、timeout
+    text: str = ""
+    refs: list[str] = field(default_factory=list)
+    reply_to: str = ""
+    deadline_ms: int = 0
+
+    @classmethod
+    def from_json(cls, d: dict) -> Message:
+        return cls(
+            id=d.get("id") or "",
+            from_=d.get("from") or "",
+            to=d.get("to") or "",
+            topic=d.get("topic") or "",
+            kind=d.get("kind") or "",
+            text=d.get("text") or "",
+            refs=list(d.get("refs") or []),
+            reply_to=d.get("reply_to") or "",
+            deadline_ms=int(d.get("deadline_ms") or 0),
+        )
+
+    def to_json(self) -> dict:
+        return {
+            "id": self.id,
+            "from": self.from_,
+            "to": self.to,
+            "topic": self.topic,
+            "kind": self.kind,
+            "text": self.text,
+            "refs": self.refs,
+            "reply_to": self.reply_to,
+            "deadline_ms": self.deadline_ms,
+        }
+
+
+class BoardConflictError(TianshuError):
+    """黑板 cas 时版本号不匹配（HTTP 409）；version 是黑板上的当前版本。"""
+
+    def __init__(self, version: int, path: str = ""):
+        super().__init__(409, "版本号不匹配", path)
+        self.version = version
+
+
+class Board:
+    """黑板上的一个键（7.1 节：共享内存加锁）。读出值和版本号，按版本号 cas 写入。"""
+
+    def __init__(self, client: Client, key: str):
+        self.client, self.key = client, key
+        self._path = "/v1/board/" + urllib.parse.quote(key, safe="")
+
+    def get(self) -> tuple[Any, int]:
+        """读黑板（GET /v1/board/{key}），返回 (值, 版本号)；键不存在时返回 (None, 0)。"""
+        try:
+            e = self.client.request("GET", self._path)
+        except TianshuError as err:
+            if err.status == 404:
+                return None, 0
+            raise
+        return e.get("value"), int(e.get("version") or 0)
+
+    def cas(self, version: int, value: Any) -> int:
+        """版本号等于 version 时写入（PUT /v1/board/{key}），返回新版本号；不匹配抛 BoardConflictError。"""
+        try:
+            r = self.client.request("PUT", self._path, {"version": version, "value": value})
+        except TianshuError as err:
+            if err.status == 409:
+                raise BoardConflictError(err.version if err.version is not None else -1, err.path) from err
+            raise
+        return int(r["version"])
 
 
 class Context:
@@ -175,9 +266,57 @@ class Agent:
         body = {"role": role, "parent": self.id, "inherit_ctx": inherit_ctx, "deps": deps or [], **kw}
         return Agent(self.client, self.client.request("POST", "/v1/agents", body)["id"])
 
-    def wait(self) -> dict:
-        """阻塞到这个 Agent 退出，返回退出状态（GET /v1/agents/{id}/wait）。"""
-        return self.client.request("GET", f"/v1/agents/{self.id}/wait")
+    def wait(self, timeout_s: float | None = None) -> dict:
+        """阻塞到这个 Agent 退出，返回退出状态（GET /v1/agents/{id}/wait）。
+
+        timeout_s 不给时用 tianshud 的默认值（30 秒）；到时还没退出，tianshud 返回 408，这里原样抛出。
+        """
+        q = "" if timeout_s is None else "?" + urllib.parse.urlencode({"timeout_s": f"{timeout_s:g}"})
+        return self.client.request("GET", f"/v1/agents/{self.id}/wait{q}")
+
+    def send(
+        self,
+        to: str,
+        text: str,
+        refs: list[str] | None = None,
+        kind: str = "request",
+        reply_to: str = "",
+        deadline_ms: int = 0,
+    ) -> Message:
+        """点对点发消息（POST /v1/bus/send）。对方信箱满时 tianshud 返回 429（背压，7.3 节），这里原样抛出。"""
+        m = Message(
+            from_=self.id,
+            to=to,
+            kind=kind,
+            text=text,
+            refs=list(refs or []),
+            reply_to=reply_to,
+            deadline_ms=deadline_ms,
+        )
+        return Message.from_json(self.client.request("POST", "/v1/bus/send", m.to_json()) or m.to_json())
+
+    def publish(self, topic: str, text: str, refs: list[str] | None = None, kind: str = "notify") -> Message:
+        """发布到主题（POST /v1/bus/publish），每个订阅者的信箱投递一份。"""
+        m = Message(from_=self.id, topic=topic, kind=kind, text=text, refs=list(refs or []))
+        return Message.from_json(self.client.request("POST", "/v1/bus/publish", m.to_json()) or m.to_json())
+
+    def subscribe(self, topic: str) -> None:
+        """订阅主题（POST /v1/bus/subscribe，表 2.1 之外刘金河加的接口）。"""
+        self.client.request("POST", "/v1/bus/subscribe", {"agent": self.id, "topic": topic})
+
+    def recv(self, timeout_s: float = 30) -> Message | None:
+        """收一条消息（GET /v1/bus/recv，长轮询）。阻塞期间 tianshud 把我置为 WAITING；超时返回 None。"""
+        q = urllib.parse.urlencode({"agent": self.id, "timeout_s": f"{timeout_s:g}"})
+        try:
+            return Message.from_json(self.client.request("GET", f"/v1/bus/recv?{q}"))
+        except TianshuError as err:
+            if err.status == 408:
+                return None
+            raise
+
+    def board(self, key: str) -> Board:
+        """黑板上的一个键（GET、PUT /v1/board/{key}）。"""
+        return Board(self.client, key)
 
     def exit(self, result: str = "") -> None:
         """结束自己：把结果打到标准输出后退出进程，退出码 0，tianshud 据此把状态转为 EXITED（done）。

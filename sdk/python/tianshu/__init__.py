@@ -6,9 +6,12 @@
 
 from .client import (
     Agent,
+    Board,
+    BoardConflictError,
     Client,
     Context,
     DaemonNotImplementedError,
+    Message,
     Reply,
     Runtime,
     Task,
@@ -19,9 +22,12 @@ from .client import (
 
 __all__ = [
     "Agent",
+    "Board",
+    "BoardConflictError",
     "Client",
     "Context",
     "DaemonNotImplementedError",
+    "Message",
     "Reply",
     "Runtime",
     "Task",
