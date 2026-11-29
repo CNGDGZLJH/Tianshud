@@ -23,6 +23,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from validate import git_env
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "tools" / "scripts"
 
@@ -136,7 +138,7 @@ def buggy_file(task_dir: Path, path: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "repo"
         shutil.copytree(HERE / "repos" / task["repo"], work)
-        subprocess.run(["git", "apply", "-p1", str(task_dir / "bug.diff")], cwd=work, check=True)
+        subprocess.run(["git", "apply", "-p1", str(task_dir / "bug.diff")], cwd=work, env=git_env(), check=True)
         return (work / path).read_text(encoding="utf-8")
 
 

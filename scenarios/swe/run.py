@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(HERE))
 
 from collect import COLUMNS  # noqa: E402
-from validate import run_hidden_test  # noqa: E402
+from validate import git_env, run_hidden_test  # noqa: E402
 
 import tianshu  # noqa: E402
 
@@ -47,7 +47,7 @@ def prepare(task: dict, work: Path) -> None:
     shutil.copytree(HERE / "repos" / task["repo"], work)
     diff = HERE / "tasks" / task["id"] / "bug.diff"
     for cmd in (["init", "-q"], ["apply", "-p1", str(diff)], ["add", "-A"], ["commit", "-qm", "快照"]):
-        r = subprocess.run(GIT + cmd, cwd=work, capture_output=True, text=True)
+        r = subprocess.run(GIT + cmd, cwd=work, env=git_env(), capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"准备工作目录失败（git {cmd[0]}）：{r.stderr.strip()}")
 

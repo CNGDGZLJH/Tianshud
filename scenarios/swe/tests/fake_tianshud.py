@@ -95,7 +95,8 @@ class State:
                 "exit_reason": "",
             }
             self.workdir[aid], self.views[aid], self.boxes[aid] = wd, [], deque()
-            env = dict(os.environ, TIANSHU_SOCK=self.sock, TIANSHU_AGENT_ID=aid)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # 见 validate.git_env
+            env.update(TIANSHU_SOCK=self.sock, TIANSHU_AGENT_ID=aid)
             log = open(self.log_dir / f"{aid}-{role}.log", "wb")  # 子进程退出后在 _watch 里关闭
             p = subprocess.Popen(argv, cwd=wd, env=env, stdout=log, stderr=subprocess.STDOUT)
             self.agents[aid]["pid"], self.procs[aid] = p.pid, p
@@ -166,7 +167,8 @@ def run_tool(workdir: str, name: str, args: dict) -> str:
                 argv = ["grep", "-rn", "-F", "--include=*.py", args["pattern"], args.get("path", ".")]
             else:
                 argv = ["bash", "-c", args["cmd"]]
-            r = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            r = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S)
             if r.returncode != 0:
                 raise HTTPError(500, "工具执行失败")
             return r.stdout

@@ -11,6 +11,7 @@
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REQUIRED = {"id", "repo", "issue", "bug_type", "hidden_test", "timeout_s"}
 BUG_TYPES = {"边界条件", "比较符号", "默认参数", "异常处理", "类型转换", "其他"}
+
+
+def git_env() -> dict:
+    """调用 git 用的环境变量：去掉继承来的 GIT_*。
+
+    在 git 钩子里（例如 pre-push 跑 make check）git 会设置 GIT_DIR 等变量，子进程里的
+    git init、git commit 会继承它们，写进外面这个仓库（2026-11-29 踩过：把仓库改成了 bare，
+    还在分支上多了提交）。我们在临时目录里用 git，一律不要这些变量。
+    """
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def run_hidden_test(repo_dir: Path, test_file: Path, timeout: int) -> bool:
@@ -66,7 +77,7 @@ def check_task(task_dir: Path) -> list[str]:
         if not run_hidden_test(work, test_copy, task["timeout_s"]):
             problems.append("干净的库上隐藏测试没有通过")
         # 用 git apply 而不是 patch：openEuler 默认没有装 patch，git 是仓库的必备工具
-        r = subprocess.run(["git", "apply", "-p1", str(diff)], cwd=work, capture_output=True, text=True)
+        r = subprocess.run(["git", "apply", "-p1", str(diff)], cwd=work, env=git_env(), capture_output=True, text=True)
         if r.returncode != 0:
             problems.append(f"bug.diff 打不上：{r.stdout.strip() or r.stderr.strip()}")
         elif run_hidden_test(work, test_copy, task["timeout_s"]):

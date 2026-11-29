@@ -123,3 +123,15 @@ def test_issues_do_not_leak_location():
         spec = gen_scripts.SPECS[tid]
         assert spec["file"] not in task["issue"]
         assert Path(spec["file"]).stem not in task["issue"], tid
+
+
+def test_git_env_ignores_hook_variables(tmp_path, monkeypatch):
+    """在 git 钩子里跑测试时 GIT_DIR 指向外面的仓库；准备工作目录不能写到那里去。"""
+    outer = tmp_path / "outer.git"
+    monkeypatch.setenv("GIT_DIR", str(outer))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "outer-index"))
+    task = json.loads((SWE / "tasks" / "toolz-001" / "task.json").read_text(encoding="utf-8"))
+    work = tmp_path / "repo"
+    run.prepare(task, work)
+    assert (work / ".git").is_dir(), "快照要建在工作目录自己的 .git 里"
+    assert not outer.exists() and not (tmp_path / "outer-index").exists()
