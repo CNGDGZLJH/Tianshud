@@ -145,18 +145,16 @@ python bench/vllm_metrics.py --url http://127.0.0.1:8000 probe    # 同一个长
 
 24,261 token 的长前缀：第一次预填充 8.46 s，第二次全部命中，首 token 0.062 s。
 
-### 开发机怎么访问（还没打通）
+### 开发机怎么访问
 
-`configs/dev.yaml` 里 vLLM 后端是开发机的 `http://127.0.0.1:8000/v1`，要从开发机做 SSH 端口转发到 3090 的 `127.0.0.1:18000`。2026-11-29 从安南的 linux 电脑直连 3090（`annan@121.46.19.2`，端口 20834）检查：
+`configs/dev.yaml` 里 vLLM 后端是开发机的 `http://127.0.0.1:8000/v1`，经 SSH 端口转发到 3090 的 `127.0.0.1:18000`。
 
-- `known_hosts` 里 `[121.46.19.2]:20834` 的旧主机密钥对不上（3090 实际的 ED25519 指纹是 `SHA256:/E3sYxOPBpZ/j83mghgLJcR+alLUAKTp7GMUeIPp/L8`，与经 2080 读到的一致）；
-- 换掉旧记录后，linux 电脑的 `~/.ssh/id_ed25519` 没有在 3090 上授权，`Permission denied (publickey,password)`。
-
-由安南决定是否打通。打通的做法是：在 linux 电脑上 `ssh-keygen -R '[121.46.19.2]:20834'` 删掉旧记录，把 linux 电脑的公钥加进 3090 的 `~/.ssh/authorized_keys`，然后在开发机上：
+2026-11-29 已打通安南的 linux 电脑：删掉了 `known_hosts` 里对不上的旧记录（3090 实际的 ED25519 指纹 `SHA256:/E3sYxOPBpZ/j83mghgLJcR+alLUAKTp7GMUeIPp/L8`，和服务器本机读到的一致），linux 电脑的公钥已在 3090 上授权，`~/.ssh/config` 里有别名 `annan-3090`。其他队友照同样的办法配自己的电脑。
 
 ```bash
-ssh -N -L 8000:127.0.0.1:18000 -p 20834 annan@121.46.19.2   # 开着这个窗口，开发机的 127.0.0.1:8000 就是 3090 上的 vLLM
-curl -s http://127.0.0.1:8000/v1/models
+scripts/vllm-3090.sh start                          # 在 3090 上起 vLLM（按需起停，用完 stop）
+ssh -N -L 8000:127.0.0.1:18000 annan-3090           # 开着这个窗口，开发机的 127.0.0.1:8000 就是 3090 上的 vLLM
+curl -s http://127.0.0.1:8000/v1/models             # 2026-11-29 实测返回 qwen3-8b，chat 请求正常
 ```
 
 openEuler 虚拟机里的 tianshud 怎么接这条转发，等打通以后再实测确定。
