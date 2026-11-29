@@ -81,3 +81,9 @@
 - 事件：`internal/obs/obs.go` 的 `Event`
 
 TODO（各负责人，冻结前）：给每个接口补上请求体和响应体的示例。
+
+### 场景一的任务启动与收信（本地实现，接口待三人确认）
+
+`POST /v1/tasks` 接受 `program`（非空 argv 数组）和可选的绝对目录 `workdir`。任务程序按 argv 原样启动，调用方显式指定解释器。此本地宿主进程入口要求 root 对端。省略两字段保留按 `est` 模拟的行为。调度启动成功后任务返回 `agent_id`，Agent 的 ACB 返回 `task_id` 和 `workdir`。通过父 Agent 派生的子进程继承这两个值。
+
+空信箱阻塞时，READY 或 THINKING 的 Agent 进入 WAITING。同一 Agent 的最后一个阻塞收信结束（消息到达、超时或取消）后恢复 READY。信箱已有消息时直接投递。

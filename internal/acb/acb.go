@@ -46,6 +46,7 @@ type ACB struct {
 
 	// Cmdline 是 Spawn 用的 argv（第 1 周新增字段，只增不改符合冻结规则，
 	// supervisor 重启与 3.6 崩溃恢复都依赖它；11.20 冻结时报备）。
+	Workdir string   `json:"workdir,omitempty"`
 	Cmdline []string `json:"cmdline,omitempty"`
 
 	// 统计与容错
@@ -89,7 +90,7 @@ var transitions = map[State][]State{
 	// READY→FAILED：规划书图 3.1 缺边——进程还没进 THINKING 就崩溃是
 	// 第 1 周最常见的失败形态（sleep/false/工具启动失败），实测 itest
 	// 因此卡死（watch 标 FAILED 被拒）。11.20 冻结时报备。
-	Ready:     {Thinking, Suspended, Failed, Exited},
+	Ready:     {Thinking, Waiting, Suspended, Failed, Exited},
 	Thinking:  {Acting, Waiting, Ready, Failed, Exited},
 	Acting:    {Thinking, Failed},
 	Waiting:   {Ready, Suspended, Failed, Exited},

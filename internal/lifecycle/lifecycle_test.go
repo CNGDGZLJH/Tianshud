@@ -182,3 +182,21 @@ func TestRecoverAdopts(t *testing.T) {
 	}
 	_ = m.Kill(a.ID, "cleanup")
 }
+
+func TestTaskProgramWorkdirInheritance(t *testing.T) {
+	m, _ := newTestManager(t)
+	dir := t.TempDir()
+	parent, err := m.Spawn(SpawnRequest{Role: "planner", TaskID: "t-demo", Workdir: dir, Cmd: []string{"sleep", "30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := m.Spawn(SpawnRequest{Role: "coder", Parent: parent.ID, Cmd: []string{"sh", "-c", `printf '%s' "$TIANSHU_AGENT_ID" > observed`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := waitState(t, m, child.ID, acb.Exited, 3*time.Second)
+	data, err := os.ReadFile(filepath.Join(dir, "observed"))
+	if err != nil || string(data) != child.ID || a.TaskID != "t-demo" || a.Workdir != dir {
+		t.Fatalf("child=%+v observed=%q err=%v", a, data, err)
+	}
+}

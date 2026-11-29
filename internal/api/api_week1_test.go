@@ -129,3 +129,21 @@ func TestNotImplementedRoutes(t *testing.T) {
 		t.Fatalf("bus/send code = %d, want 501 body=%s", rec.Code, rec.Body)
 	}
 }
+
+func TestTaskProgramContract(t *testing.T) {
+	s := newTestServer(t)
+	dir := t.TempDir()
+	rec := post(t, s, "/v1/tasks", map[string]any{"id": "swe", "role": "planner", "program": []string{"/bin/echo", "a b"}, "workdir": dir})
+	if rec.Code != 201 {
+		t.Fatal(rec.Body.String())
+	}
+	task, err := s.SC.Get("swe")
+	if err != nil || len(task.Program) != 2 || task.Program[1] != "a b" || task.Workdir != dir {
+		t.Fatalf("task=%+v err=%v", task, err)
+	}
+	for _, body := range []map[string]any{{"program": []string{}}, {"workdir": dir}, {"program": []string{"pwd"}, "workdir": "relative"}} {
+		if rec := post(t, s, "/v1/tasks", body); rec.Code != 400 {
+			t.Fatalf("%v: %d", body, rec.Code)
+		}
+	}
+}
