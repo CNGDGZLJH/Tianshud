@@ -8,7 +8,9 @@
 - [x] 建仓库、AGENTS.md、Makefile、协作规范（2.4 节）
 - [x] 模拟模型服务 `tools/mock_llm.py`（代码 2.2），有测试
 - [ ] CI：`.gitlab-ci.yml` 已写好，项目没有 Runner，先靠本地 pre-push 钩子把关
-- [ ] 3090 上部署 vLLM，打开前缀缓存，开发机经 SSH 端口转发能访问；配置记进 `docs/env.md`
+- [x] 3090 上部署 vLLM，打开前缀缓存，开发机经 SSH 端口转发能访问；配置记进 `docs/env.md`
+  - [x] vLLM 0.8.5.post1 + Qwen3-8B-AWQ 在 3090 上按需起停（`scripts/vllm-3090.sh`），前缀缓存已打开并验证命中，KV 容量 48,752 token；抓指标脚本 `bench/vllm_metrics.py`（2026-11-29）
+  - [x] 开发机经 SSH 端口转发访问：`ssh -N -L 8000:127.0.0.1:18000 annan-3090`，11.29 实测通过
 - [x] 和陈鹏飞老师确认前言里的事项（结论见 `docs/decisions.md`，2026-11-18）
 - [x] 定场景一的任务格式（`scenarios/swe/README.md`），校验脚本 `scenarios/swe/validate.py`
 - [x] 自己的 openEuler 开发环境装好（KVM 虚拟机，`ssh oe`），体检报告在 `docs/env.md`；踩坑记录在 `docs/notes/2026-11-18-openeuler-虚拟机.md`
@@ -16,12 +18,13 @@
 
 ## 二、第 1 周（11.23–11.29，M1 端到端）
 
-- [ ] **模型网关** `internal/gateway`（4.6 节，第 4 章第 5 步，1.5 天）
+- [x] **模型网关** `internal/gateway`（4.6 节，第 4 章第 5 步，1.5 天）：分支 `an/gateway`，做法见 `docs/decisions.md` 2026-11-29
   - [x] 后端接口 `Backend` 和 OpenAI 兼容后端
-  - [ ] 三个后端：DeepSeek、vLLM、模拟服务
-  - [ ] 按后端令牌桶限流（最大并发、每分钟 token 数）
-  - [ ] 按优先级出队（Agent 的 $p(t)$）
-  - [ ] 用量记账（读 `usage`）；全局 token 上限
+  - [x] 三个后端：DeepSeek、vLLM、模拟服务（vLLM 的模型名等部署后填进 `configs/dev.yaml`）
+  - [x] 按后端令牌桶限流（最大并发、每分钟 token 数）
+  - [x] 按优先级出队（Agent 的 $p(t)$）
+  - [x] 用量记账（读 `usage`）；全局 token 上限
+  - [x] 接通 `POST /v1/agents/{id}/llm`：视图拼 messages、解析工具调用、记进 ACB、发 `llm.call` 事件
 - [ ] **Python SDK**（代码 3.2）：接口已照书写好，等 tianshud 接口实现后联调
 - [ ] **场景一**：四个角色（Planner、Coder、Tester、Reviewer）和 5 个任务（第 9 章第 1 步，2 天）
   - [x] 5 个任务（humanize、toolz 各取一版快照，五种改动类型），全部通过 `validate.py`（11.29）
