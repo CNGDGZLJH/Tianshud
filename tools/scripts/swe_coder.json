@@ -1,0 +1,117 @@
+{
+  "role": "coder",
+  "rules": [
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-001】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/filesize.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/filesize.py\n+++ b/humanize/filesize.py\n@@ -93,7 +93,7 @@\n     if abs_bytes == 1 and not gnu:\n         return f\"{int(bytes_)} Byte\"\n \n-    if abs_bytes <= base:\n+    if abs_bytes < base:\n         return f\"{int(bytes_)}B\" if gnu else f\"{int(bytes_)} Bytes\"\n \n     for i, s in enumerate(suffix, 2):\nEOF"
+          }
+        },
+        "把 naturalsize 里按 Bytes 显示的条件从小于等于改成严格小于。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-002】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/filesize.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/filesize.py\n+++ b/humanize/filesize.py\n@@ -84,7 +84,7 @@\n \n     base = 1024 if (gnu or binary) else 1000\n     if isinstance(value, str):\n-        bytes_ = int(value)\n+        bytes_ = int(float(value))\n     else:\n         bytes_ = value\n \nEOF"
+          }
+        },
+        "把字符串先转成浮点数再处理。",
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/filesize.py\n+++ b/humanize/filesize.py\n@@ -84,7 +84,7 @@\n \n     base = 1024 if (gnu or binary) else 1000\n     if isinstance(value, str):\n-        bytes_ = int(float(value))\n+        bytes_ = float(value)\n     else:\n         bytes_ = value\n \nEOF"
+          }
+        },
+        "已按审查意见修改。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-003】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -105,7 +105,7 @@\n             P_(\"8 (female)\", \"th\"),\n             P_(\"9 (female)\", \"th\"),\n         )\n-    if value % 100 in (11, 12):  # special case\n+    if value % 100 in (11, 12, 13):  # special case\n         return f\"{value}{t[0]}\"\n     return f\"{value}{t[value % 10]}\"\n \nEOF"
+          }
+        },
+        "ordinal 的特殊情况补上 13。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-001】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/dicttoolz.py\n+++ b/toolz/dicttoolz.py\n@@ -333,7 +333,7 @@\n     \"\"\"\n     try:\n         return reduce(operator.getitem, keys, coll)\n-    except (KeyError, TypeError):\n+    except (KeyError, IndexError, TypeError):\n         if no_default:\n             raise\n         return default\nEOF"
+          }
+        },
+        "get_in 捕获的异常里补上 IndexError。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-002】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/itertoolz.py\n+++ b/toolz/itertoolz.py\n@@ -417,7 +417,7 @@\n         return default\n \n \n-def get(ind, seq, default=None):\n+def get(ind, seq, default=no_default):\n     \"\"\" Get element in a sequence or dict\n \n     Provides standard indexing\nEOF"
+          }
+        },
+        "get 的 default 默认值改回哨兵 no_default。"
+      ]
+    }
+  ]
+}

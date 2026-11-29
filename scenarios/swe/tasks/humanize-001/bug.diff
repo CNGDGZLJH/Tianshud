@@ -1,0 +1,11 @@
+--- a/humanize/filesize.py
++++ b/humanize/filesize.py
+@@ -93,7 +93,7 @@
+     if abs_bytes == 1 and not gnu:
+         return f"{int(bytes_)} Byte"
+ 
+-    if abs_bytes < base:
++    if abs_bytes <= base:
+         return f"{int(bytes_)}B" if gnu else f"{int(bytes_)} Bytes"
+ 
+     for i, s in enumerate(suffix, 2):

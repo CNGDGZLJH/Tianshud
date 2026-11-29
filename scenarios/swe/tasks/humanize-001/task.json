@@ -1,0 +1,8 @@
+{
+  "id": "humanize-001",
+  "repo": "humanize",
+  "issue": "用 naturalsize 显示文件大小时，正好 1000 字节的文件显示成了 \"1000 Bytes\"，我以为应该是 \"1.0 kB\"。开 binary=True 时 1024 字节也一样，显示成 \"1024 Bytes\" 而不是 \"1.0 KiB\"。1001 字节、999 字节看起来都正常。",
+  "bug_type": "比较符号",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

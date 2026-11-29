@@ -1,0 +1,11 @@
+--- a/humanize/filesize.py
++++ b/humanize/filesize.py
+@@ -84,7 +84,7 @@
+ 
+     base = 1024 if (gnu or binary) else 1000
+     if isinstance(value, str):
+-        bytes_ = float(value)
++        bytes_ = int(value)
+     else:
+         bytes_ = value
+ 

@@ -1,0 +1,8 @@
+{
+  "id": "toolz-002",
+  "repo": "toolz",
+  "issue": "toolz.get 取不存在的下标或键时，文档说没给 default 就会抛异常，可现在 get(10, [1, 2]) 悄悄返回 None，get(\"z\", {\"a\": 1}) 也返回 None，我们的数据校验因此漏掉了错误。显式传 default 的时候行为是对的。",
+  "bug_type": "默认参数",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

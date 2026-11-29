@@ -1,0 +1,8 @@
+{
+  "id": "humanize-003",
+  "repo": "humanize",
+  "issue": "ordinal(13) 得到的是 \"13rd\"，应该是 \"13th\"。113、213 也是 \"rd\"。11 和 12 是对的（\"11th\"、\"12th\"），3、23 也是对的。",
+  "bug_type": "边界条件",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

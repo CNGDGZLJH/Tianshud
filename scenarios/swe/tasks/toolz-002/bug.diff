@@ -1,0 +1,11 @@
+--- a/toolz/itertoolz.py
++++ b/toolz/itertoolz.py
+@@ -417,7 +417,7 @@
+         return default
+ 
+ 
+-def get(ind, seq, default=no_default):
++def get(ind, seq, default=None):
+     """ Get element in a sequence or dict
+ 
+     Provides standard indexing

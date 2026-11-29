@@ -21,7 +21,7 @@ pythonpath = ["sdk/python"]
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = ["bench/results"]
+extend-exclude = ["bench/results", "scenarios/swe/repos"]  # repos/ 是第三方代码快照，保持原样
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "N", "UP"]

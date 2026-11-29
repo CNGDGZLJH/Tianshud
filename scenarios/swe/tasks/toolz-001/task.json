@@ -1,0 +1,8 @@
+{
+  "id": "toolz-001",
+  "repo": "toolz",
+  "issue": "用 get_in 按路径取嵌套数据，键不存在时能拿到默认值，可是列表下标越界时不给默认值，直接抛出 IndexError。例如 get_in([\"rows\", 5], {\"rows\": [1, 2]}, default=0) 抛了 IndexError: list index out of range，我期望得到 0。",
+  "bug_type": "异常处理",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

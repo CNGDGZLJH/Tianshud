@@ -46,3 +46,51 @@ def test_script_cycles(server):
     msgs = [{"role": "user", "content": "你好"}]
     replies = [chat(server, msgs)["choices"][0]["message"]["content"] for _ in range(3)]
     assert replies == ["第一句", "第二句", "第一句"]
+
+
+def test_rules_pick_by_marker_and_turn(tmp_path):
+    """按规则的剧本：按标记挑规则，按已有的 assistant 消息条数挑第几条回复，对象回复转成 JSON。"""
+    f = tmp_path / "coder.json"
+    f.write_text(
+        json.dumps(
+            {
+                "role": "coder",
+                "rules": [
+                    {
+                        "when": ["【角色：coder】", "【任务：t-1】"],
+                        "replies": [{"tool": "bash", "args": {"cmd": "ls"}}, "改好了"],
+                    },
+                    {"when": ["【角色：coder】"], "replies": ["别的任务"]},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    seq, rules = mock_llm.load_scripts([f])
+    assert seq == [] and len(rules) == 2
+    srv = mock_llm.make_server(port=0, delay=False, rules=rules)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    try:
+        sys_msg = {"role": "system", "content": "【角色：coder】"}
+        task = {"role": "user", "content": "【任务：t-1】修 bug"}
+        first = chat(base, [sys_msg, task])["choices"][0]["message"]["content"]
+        assert json.loads(first) == {"tool": "bash", "args": {"cmd": "ls"}}
+        history = [sys_msg, task, {"role": "assistant", "content": first}, {"role": "tool", "content": "a.py"}]
+        assert chat(base, history)["choices"][0]["message"]["content"] == "改好了"
+        # 超出回复条数时一直给最后一条
+        history += [{"role": "assistant", "content": "改好了"}, {"role": "user", "content": "再看看"}]
+        assert chat(base, history)["choices"][0]["message"]["content"] == "改好了"
+        other = [sys_msg, {"role": "user", "content": "【任务：t-2】"}]
+        assert chat(base, other)["choices"][0]["message"]["content"] == "别的任务"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_load_scripts_rejects_bad_file(tmp_path):
+    f = tmp_path / "bad.json"
+    f.write_text('{"replies": []}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        mock_llm.load_scripts([f])

@@ -1,0 +1,11 @@
+--- a/humanize/number.py
++++ b/humanize/number.py
+@@ -105,7 +105,7 @@
+             P_("8 (female)", "th"),
+             P_("9 (female)", "th"),
+         )
+-    if value % 100 in (11, 12, 13):  # special case
++    if value % 100 in (11, 12):  # special case
+         return f"{value}{t[0]}"
+     return f"{value}{t[value % 10]}"
+ 

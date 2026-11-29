@@ -27,6 +27,11 @@
   - [x] 接通 `POST /v1/agents/{id}/llm`：视图拼 messages、解析工具调用、记进 ACB、发 `llm.call` 事件
 - [ ] **Python SDK**（代码 3.2）：接口已照书写好，等 tianshud 接口实现后联调
 - [ ] **场景一**：四个角色（Planner、Coder、Tester、Reviewer）和 5 个任务（第 9 章第 1 步，2 天）
+  - [x] 5 个任务（humanize、toolz 各取一版快照，五种改动类型），全部通过 `validate.py`（11.29）
+  - [x] 四个角色 `scenarios/swe/agents/`，经信箱派活、打回，黑板放队伍名单；SDK 补上 send、recv、publish、subscribe、board（11.29）
+  - [x] 模拟服务按角色的剧本 `tools/scripts/swe_*.json`（`gen_scripts.py` 生成）；`run.py --task <id>` 输出一行 CSV（11.29）
+  - [x] 用测试里的假 tianshud 把 5 个任务从头跑到尾，隐藏测试全过（`scenarios/swe/tests/test_run.py`，11.29）
+  - [ ] 在真 tianshud 上跑通：还差任务启动 Agent 程序和工具（`/llm`、环境变量由 !15 解决），清单见 `scenarios/swe/README.md`「接入 tianshud 还差什么」
 - [ ] 周末组织 M1 联调。验收：场景一 5 个任务在天枢上从头跑到尾（模拟服务加 L1 沙箱），`tsctl ps` 能看到 4 个 Agent 的状态变化
 
 ## 三、第 2 周（11.30–12.06，M2 核心机制）

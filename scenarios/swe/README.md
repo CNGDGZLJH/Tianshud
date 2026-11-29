@@ -58,4 +58,75 @@ scenarios/swe/
 
 | 库 | 版本 | 来源 | 许可证 |
 |---|---|---|---|
-| （待添加） | | | |
+| humanize（`repos/humanize/`） | 4.12.3 | PyPI 源码包 `humanize-4.12.3.tar.gz` 的 `src/humanize/`（去掉翻译目录 `locale/`） | MIT，原文见 `repos/humanize/LICENCE` |
+| toolz（`repos/toolz/`） | 1.0.0 | PyPI 源码包 `toolz-1.0.0.tar.gz` 的 `toolz/`（去掉自带测试 `tests/`） | BSD 3-Clause，原文见 `repos/toolz/LICENSE.txt` |
+
+`repos/` 下的第三方代码保持原样，`pyproject.toml` 里把它排除在 ruff 检查和格式化之外。
+
+## 任务集（M1，5 个）
+
+| 任务 | 库 | 类型 | 现象 |
+|---|---|---|---|
+| `humanize-001` | humanize | 比较符号 | `naturalsize(1000)` 显示成 `1000 Bytes` |
+| `humanize-002` | humanize | 类型转换 | `naturalsize("1536.5")` 抛 `ValueError` |
+| `humanize-003` | humanize | 边界条件 | `ordinal(13)` 得到 `13rd` |
+| `toolz-001` | toolz | 异常处理 | `get_in` 下标越界不返回默认值 |
+| `toolz-002` | toolz | 默认参数 | `get` 取不到值时不报错、返回 `None` |
+
+issue 里出现的只是用户调用的公开函数（和 `example-001` 一样），不出现文件名、模块路径和行号；测试 `test_issues_do_not_leak_location` 检查文件名。
+
+## 四个角色（`agents/`）
+
+照规划书代码 3.2 用 SDK 写：模型调用 `me.llm`、工具调用 `me.tool` 都陷入 tianshud。角色之间经通信总线协作（第 7 章）：
+
+```
+Planner ──派活──▶ Coder ──补丁──▶ Tester ──测试结果──▶ Reviewer
+   ▲                ▲                                     │
+   └────通过/放弃────┼─────────────────────────────────────┤
+                    └──────────────打回────────────────────┘
+```
+
+- **Planner**（`planner.py`）：由 tianshud 按任务启动，`me.task()` 读 issue；用 `list_dir`、`grep`、`read_file` 定位，写出计划；`me.spawn` 派生另外三个角色，把队伍名单写上黑板（`swe-team-<Planner ID>`，`cas`）；给 Coder 发消息派活，等 Reviewer 的结论；最后给三个子 Agent 发「收工」并 `wait` 回收。
+- **Coder**（`coder.py`）：`bash` 里 `git apply` 打补丁，`git diff` 取出补丁，补丁的结果句柄发给 Tester。
+- **Tester**（`tester.py`）：针对 issue 写检查脚本并用 `bash` 跑，测试输出的句柄连同补丁发给 Reviewer。
+- **Reviewer**（`reviewer.py`）：审补丁和测试结果。「通过」告诉 Planner；「打回」把审查意见存成段，经信箱发回 Coder 重做；打回超过 3 次告诉 Planner 放弃。
+
+消息正文只放一句话，issue、计划、补丁、测试输出都放在段里，消息只带段 ID（7.2 节句柄传递）。
+
+## 模拟服务的剧本
+
+`tools/scripts/swe_<角色>.json`，每个角色一个文件，由 `gen_scripts.py` 生成（不要手改；新增任务在它的 `SPECS` 里加一项再运行）。每个任务一条规则，按「【角色：…】」「【任务：…】」两个标记匹配，第几条回复由对话里已有几条 assistant 消息决定，所以几个任务并发跑也是确定的。Coder 的补丁由 `bug.diff` 反推，模拟服务下 5 个任务都能修好；`humanize-002` 故意让 Coder 第一次只修一半，Reviewer 打回一次。
+
+## 跑一个任务
+
+```bash
+# 1. 模拟模型服务，载入四个角色的剧本
+.venv/bin/python tools/mock_llm.py --port 8900 --no-delay \
+    --script tools/scripts/swe_planner.json --script tools/scripts/swe_coder.json \
+    --script tools/scripts/swe_tester.json --script tools/scripts/swe_reviewer.json
+# 2. tianshud（模型后端指向上面的模拟服务）
+# 3. 跑任务，输出一行 CSV（列名照 bench/collect.py 的 COLUMNS，末尾加 task、n_agents）
+.venv/bin/python scenarios/swe/run.py --task humanize-001 --header
+```
+
+`run.py` 把库复制到临时目录、打上 `bug.diff`、提交成 git 快照，向 tianshud 提交任务，等任务结束，再在库外跑隐藏测试判定 `success`。
+
+tianshud 还没接通的时候，可以用测试里的假 tianshud 演示（**只用于测试和演示**：没有 cgroup、沙箱和身份检查，工具直接在工作目录里执行）：
+
+```bash
+.venv/bin/python scenarios/swe/tests/fake_tianshud.py --sock /tmp/ts.sock --llm http://127.0.0.1:8900/v1 &
+.venv/bin/python scenarios/swe/run.py --task humanize-002 --sock /tmp/ts.sock --header
+bin/tsctl -sock /tmp/ts.sock ps
+```
+
+`tests/test_run.py` 就是这样把 5 个任务各跑一遍，检查隐藏测试通过、4 个 Agent 都经过 READY、THINKING、WAITING、EXITED，打回重做能走通，剧本里没有的任务最后判失败。
+
+## 接入 tianshud 还差什么（2026-11-29）
+
+场景一在真 tianshud 上从头跑到尾，还要下面几样（括号里是负责人）。第 1 项不做，Planner 起不来：
+
+1. **任务启动 Agent 程序**（刘金河）：`cmd/tianshud` 的 `taskStarter` 现在给任务起 `sleep`。`run.py` 在 `POST /v1/tasks` 里多带了 `program`（Agent 程序的 argv）和 `workdir`（库的工作目录）两个字段，需要 tianshud 照 `program` 启动、把 ACB 的 `task_id` 设成这个任务、任务的 `agent_id` 回填。这两个是新加的请求字段，要三人同意后写进 `docs/api.md`。
+2. **工具**（王浩）：现在只装配了 `read_file`，而且只能读启动时 `-tool-input` 指定的文件。场景一要 `list_dir`、`grep`、`read_file`、`bash`，在 `workdir`（沙箱里的 `/work/repo`）里执行；`policies/` 里还要有 planner、tester、reviewer 的能力表（现在只有 coder）。`bash` 在 coder 能力表里是 L3，M1 用 L1 跑需要在能力表里调。
+3. **状态联动**（刘金河）：总线的等待回调把 Agent 从 THINKING 改成 WAITING；Agent 在 READY 时调 `recv`，按表 3.1 READY 不能直接到 WAITING，状态不变。`tsctl ps` 要看到 WAITING，需要 `/llm` 结束时 Agent 留在 THINKING，或者表 3.1 补 READY→WAITING 的边。
+
+已经解决的（`an/gateway`，MR !15，未合并）：`/v1/agents/{id}/llm` 和 `/v1/ctx/*` 已接通，模型回复存成历史段追加进视图，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用，和这里的剧本一致；tianshud 给 Agent 进程设了 `TIANSHU_AGENT_ID`。通过 refs 发给别人的段（issue、计划、审查意见）用 `kind="task"` 新建，因为 `history` 是私有段，7.2 节规定默认不允许分享。
