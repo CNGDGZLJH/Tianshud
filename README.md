@@ -6,7 +6,7 @@
 
 > Agent 即进程，上下文即内存，工具调用即系统调用，模型即设备。
 
-> **当前状态：工程骨架（第 0 周）。** 各模块的接口和桩已就位，HTTP 接口都返回 501，功能按里程碑逐步实现。
+> **2026 年 11 月 29 日，王浩负责的首版工具调用链通过验收。** 普通用户的 Python SDK 可经 Unix socket 读取分配给 Agent 的文件。Agent 收到的实时事件可与宿主的审计记录逐条核对。[首版验收记录](#王浩的首版验收)
 
 ## 架构
 
@@ -21,7 +21,7 @@ openEuler  cgroup v2 · sched_ext · eBPF LSM 与跟踪点 · Landlock 与 secco
 ## 环境要求
 
 - openEuler 24.03 LTS 系列（开发也可以在别的 Linux 上做，内核特性以 `scripts/env-check.sh` 的体检结果为准）
-- Go 1.22 以上、Python 3.11 以上、make、git
+- Go 1.26.0 以上（见 `go.mod`）、Python 3.11 以上、make、git
 - 内核特性（集成测试和实验需要）：cgroup v2、BTF、sched_ext（6.12+，见 `docs/decisions.md` 的内核路线）、BPF LSM、Landlock、KVM
 
 ## 五分钟上手
@@ -30,13 +30,32 @@ openEuler  cgroup v2 · sched_ext · eBPF LSM 与跟踪点 · Landlock 与 secco
 make setup     # 第一次：建 .venv、装开发依赖和 git 钩子、检查提交签名
 make build     # 编译到 bin/
 make test      # 单元测试（不需要 root）
-make run       # 起模拟模型服务和 tianshud（configs/dev.yaml；第一次会用 sudo 建 /run/tianshu）
+make mock      # 在当前终端运行本地模拟模型服务
 
-# 另开一个终端
-curl --unix-socket /run/tianshu/tianshud.sock http://x/v1/agents/1    # 现在返回 501
+# 第二个终端，在仓库根目录启动守护进程（管理 cgroup 需要 root）
+sudo ./bin/tianshud -config configs/dev.yaml
+
+# 第三个终端，查看当前 Agent 列表
+sudo curl --unix-socket /run/tianshu/tianshud.sock http://localhost/v1/agents
 ```
 
 全部目标见 `make help`。复现实验用 `make bench`（第 9 章，开发中）。
+
+## 王浩的首版验收
+
+2026 年 11 月 29 日在本机 openEuler 24.03 LTS SP3（WSL2，x86_64）复验。正式 `tianshud` 重启后从 SQLite 恢复已有的 `coder` Agent，并按启动参数为它分配一个只读输入。该 Agent 中的普通用户通过 SDK 成功读取文件，返回句柄与输入的 SHA-256 一致。`git_push` 返回 HTTP 403 并说明角色策略明确禁止，`bash` 在未配置 L3 执行器时返回 HTTP 503。三次调用的 SSE 事件逐条匹配磁盘审计。[SDK 与审计复验步骤](internal/sandbox/README.md)
+
+| 负责目录 | 11 月 29 日的验收结果与范围 |
+| --- | --- |
+| `internal/sandbox/` | L1 在 bubblewrap 中读取宿主预分配的文件。独立的 Firecracker 用例通过冷启动、策略触发的执行前快照和跨 VMM 恢复，恢复后读回相同的 34 字节，guest 计数从 2 继续到 3。磁盘为只读，SDK 执行 L3 命令留待后续接入。[虚拟机复验步骤](internal/sandbox/README.md#firecracker-实机验收) |
+| `internal/policy/` | 执行器按服务端 ACB 中的角色选择能力表，在工具执行前检查工具名、文件路径和所需隔离级别。已验收允许读取、显式拒绝和执行器未就绪三条路径。 |
+| `policies/` | 首版交付 `coder` 能力表。默认读取走 L1，`git_push` 显式禁止，`bash` 要求 L3 和执行前快照。[角色配置](policies/coder.yaml) |
+| `internal/obs/` | 每个 Agent 只能订阅自己的工具事件。实测 `read_file`、`git_push`、`bash` 分别记录为 `ok`、`denied`、`unavailable`，SSE 与 `tool-audit.jsonl` 的序号、时间和结论一致。 |
+| `guest/tsagent/` | 在真实 microVM 中经 vsock 握手并读取分配的只读文件，在新 VMM 中恢复后重新握手成功。测试用例构建专用测试盘，通用 `make rootfs` 仍待实现。 |
+| `bpf/`（共同负责） | 本次观测来自运行时审计。王浩负责的内核观测探针和 LSM 拦截留待后续里程碑，仓库目前仅有目录说明。[eBPF 分工](bpf/README.md) |
+| `tools/`（共同负责） | 本地模拟模型通过前缀缓存和剧本轮换两项测试。快照暂停、保存、恢复失败及请求取消已有沙箱测试覆盖，独立故障注入工具留待后续里程碑。[故障用例](internal/sandbox/guest_snapshot_linux_test.go) |
+
+在验收代码 `2ba51da` 上，`make build`、`make check` 均通过，golangci-lint 报告 0 项，pytest 通过 9 项。`internal/policy`、`internal/obs`、`internal/api` 的 Go 竞态检查通过。12 月的功能冻结条件见[项目检查清单](docs/checklists.md)。
 
 ## 目录
 

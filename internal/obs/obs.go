@@ -31,34 +31,53 @@ type Event struct {
 type Hub struct {
 	mu   sync.Mutex
 	seq  uint64
-	subs map[chan Event]struct{}
+	subs map[chan Event]string
 }
 
 // NewHub 新建一个广播器。
-func NewHub() *Hub { return &Hub{subs: map[chan Event]struct{}{}} }
+func NewHub() *Hub { return &Hub{subs: map[chan Event]string{}} }
 
 // Publish 发布一条事件，自动填序号和时间。
 func (h *Hub) Publish(e Event) {
+	_ = h.publish(e, nil)
+}
+
+// 持久化和广播共用同一序号；只有已写入的审计事件才能对订阅者可见。
+func (h *Hub) publish(e Event, persist func(Event) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.seq++
-	e.Seq = h.seq
+	e.Seq = h.seq + 1
 	if e.Time.IsZero() {
-		e.Time = time.Now()
+		e.Time = time.Now().UTC()
 	}
-	for ch := range h.subs {
+	if persist != nil {
+		if err := persist(e); err != nil {
+			return err
+		}
+	}
+	h.seq = e.Seq
+	for ch, agent := range h.subs {
+		if agent != "" && e.Agent != agent {
+			continue
+		}
 		select {
 		case ch <- e:
 		default: // 订阅者太慢，丢掉这一条
 		}
 	}
+	return nil
 }
 
 // Subscribe 订阅事件，返回事件通道和取消函数。buf 是通道容量。
 func (h *Hub) Subscribe(buf int) (<-chan Event, func()) {
+	return h.SubscribeAgent("", buf)
+}
+
+// SubscribeAgent 在入队前按 Agent 过滤，空标识用于进程内的全局订阅。
+func (h *Hub) SubscribeAgent(agent string, buf int) (<-chan Event, func()) {
 	ch := make(chan Event, buf)
 	h.mu.Lock()
-	h.subs[ch] = struct{}{}
+	h.subs[ch] = agent
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()

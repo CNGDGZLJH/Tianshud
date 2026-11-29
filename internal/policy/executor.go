@@ -12,6 +12,7 @@ import (
 var (
 	ErrToolDenied      = errors.New("policy: 无权执行工具")
 	ErrToolUnavailable = errors.New("policy: 工具执行条件未就绪")
+	ErrToolArgs        = errors.New("policy: 工具参数无效")
 )
 
 // ToolBuilder 由服务端按工具名注册，负责校验不可信参数并构造命令。
