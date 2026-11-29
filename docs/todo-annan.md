@@ -1,14 +1,16 @@
 # 安南的待办（C 线：上下文与评测，兼统筹）
 
 > 依据：规划书第 4.6、6、8.7、9、10、11 章和附录 B。做完一项勾一项，状态有变化就更新本文件。
-> 最后更新：2026-11-18
+> 最后更新：2026-11-29
 
 ## 一、第 0 周（11.17–11.22，M0）：基建
 
 - [x] 建仓库、AGENTS.md、Makefile、协作规范（2.4 节）
 - [x] 模拟模型服务 `tools/mock_llm.py`（代码 2.2），有测试
 - [ ] CI：`.gitlab-ci.yml` 已写好，项目没有 Runner，先靠本地 pre-push 钩子把关
-- [ ] 3090 上部署 vLLM，打开前缀缓存，开发机经 SSH 端口转发能访问；配置记进 `docs/env.md`
+- [x] 3090 上部署 vLLM，打开前缀缓存，开发机经 SSH 端口转发能访问；配置记进 `docs/env.md`
+  - [x] vLLM 0.8.5.post1 + Qwen3-8B-AWQ 在 3090 上按需起停（`scripts/vllm-3090.sh`），前缀缓存已打开并验证命中，KV 容量 48,752 token；抓指标脚本 `bench/vllm_metrics.py`（2026-11-29）
+  - [x] 开发机经 SSH 端口转发访问：`ssh -N -L 8000:127.0.0.1:18000 annan-3090`，11.29 实测通过
 - [x] 和陈鹏飞老师确认前言里的事项（结论见 `docs/decisions.md`，2026-11-18）
 - [x] 定场景一的任务格式（`scenarios/swe/README.md`），校验脚本 `scenarios/swe/validate.py`
 - [x] 自己的 openEuler 开发环境装好（KVM 虚拟机，`ssh oe`），体检报告在 `docs/env.md`；踩坑记录在 `docs/notes/2026-11-18-openeuler-虚拟机.md`
