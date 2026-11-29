@@ -1,0 +1,144 @@
+"""场景一四个角色共用的部分：角色说明、模型与工具的循环、收发消息的小工具。
+
+四个角色都照规划书代码 3.2 写：模型调用（me.llm）和工具调用（me.tool）都陷入 tianshud，
+Agent 自己不直连模型、不直接执行命令。角色之间经通信总线协作（第 7 章）：
+信箱派活和回报（send/recv），黑板放队伍名单（board get/cas），消息只带段句柄（refs）。
+
+协作流程：
+    Planner ──派活──▶ Coder ──补丁──▶ Tester ──测试结果──▶ Reviewer
+       ▲                ▲                                     │
+       └────通过/放弃────┼─────────────────────────────────────┤
+                        └──────────────打回────────────────────┘
+Planner 收到「通过」或「放弃」后给三个子 Agent 发「收工」，等它们退出，自己再退出。
+
+负责人：安南。
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sdk" / "python"))
+
+import tianshu  # noqa: E402
+from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
+
+ROLES = ("planner", "coder", "tester", "reviewer")
+
+# 每个角色的说明放在视图最前面（系统段）。「【角色：…】」也是模拟服务剧本按角色挑回复用的标记。
+ROLE_PROMPTS = {
+    "planner": (
+        "【角色：planner】你是修 bug 小组的 Planner。读 issue，用 list_dir、grep、read_file 定位出问题的文件和函数，"
+        "最后用几句话写出修复计划（改哪个文件、怎么改、要测哪些情况），不要调用工具时就是计划写完了。"
+    ),
+    "coder": (
+        "【角色：coder】你是修 bug 小组的 Coder。按计划修改代码："
+        "先用 read_file 看代码，再用 bash 执行 git apply 打补丁。"
+        "改完用一句话说明改了什么。收到打回意见时按意见再改。"
+    ),
+    "tester": (
+        "【角色：tester】你是修 bug 小组的 Tester。针对 issue 写测试并用 bash 运行，确认补丁修好了问题、没有改坏别的。"
+        "最后一句以「测试通过」或「测试失败」开头。"
+    ),
+    "reviewer": (
+        "【角色：reviewer】你是修 bug 小组的 Reviewer。审查补丁和测试结果："
+        "改动是否最小、是否真正解决 issue、有没有副作用。"
+        "最后一句以「通过」或「打回」开头，打回时写明原因。"
+    ),
+}
+
+# 允许每个角色用的工具（实际能不能用由 tianshud 按 policies/<角色>.yaml 判定）
+ROLE_TOOLS = {
+    "planner": ["list_dir", "grep", "read_file"],
+    "coder": ["read_file", "bash"],
+    "tester": ["bash", "read_file"],
+    "reviewer": ["read_file"],
+}
+
+MAX_STEPS = 20  # 一次思考里最多调用几次模型，防止剧本或模型出错时死循环
+MAX_ROUNDS = 3  # Reviewer 最多打回几次，超过就放弃
+IDLE_S = 900  # 子 Agent 这么久收不到消息就自己退出，不留孤儿进程
+DONE = "收工"
+
+
+def task_tag(task_id: str) -> str:
+    """任务标记，写进消息正文；模拟服务的剧本靠它区分任务。"""
+    return f"【任务：{task_id}】"
+
+
+def team_key(planner_id: str) -> str:
+    """黑板上放队伍名单的键（键里不能有 /，路由按一段匹配）。"""
+    return f"swe-team-{planner_id}"
+
+
+def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> tuple[str, list[str]]:
+    """反复调用模型，模型要工具就执行工具，直到模型给出不调工具的回复。
+
+    返回 (最后的回复, 这次思考里得到的工具结果句柄)。工具被拒绝或执行失败时，
+    把原因写进上下文让模型看到，接着想；tianshud 没实现的接口直接抛出。
+    """
+    handles: list[str] = []
+    for _ in range(MAX_STEPS):
+        reply = me.llm(ctx, tools=tools)
+        if reply.tool_call is None:
+            return reply.text, handles
+        name, args = reply.tool_call.name, reply.tool_call.args
+        try:
+            res = me.tool(name, **args)
+        except DaemonNotImplementedError:
+            raise
+        except TianshuError as e:
+            ctx.append("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
+            continue
+        ctx.append_tool_result(res)
+        handles.append(res["handle"])
+    raise RuntimeError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
+
+
+def recv_until(me: tianshu.Agent, idle_s: float = IDLE_S, poll_s: float = 30) -> tianshu.Message | None:
+    """阻塞收下一条消息；idle_s 秒都没有消息返回 None。"""
+    deadline = time.monotonic() + idle_s
+    while time.monotonic() < deadline:
+        m = me.recv(timeout_s=min(poll_s, max(1.0, deadline - time.monotonic())))
+        if m is not None:
+            return m
+    return None
+
+
+def read_team(me: tianshu.Agent, planner_id: str) -> dict:
+    """读黑板上的队伍名单 {"planner": id, "coder": id, "tester": id, "reviewer": id, "task": 任务}。"""
+    value, _ = me.board(team_key(planner_id)).get()
+    if not value:
+        raise RuntimeError(f"黑板上没有队伍名单 {team_key(planner_id)}")
+    return value
+
+
+def worker(role: str, handle) -> None:
+    """Coder、Tester、Reviewer 的主循环：收消息，交给 handle 处理，直到收到「收工」。
+
+    handle(me, ctx, team, msg) 处理一条派活消息；它自己负责把结果发给下一个人。
+    """
+    rt = tianshu.connect()
+    me = rt.self()
+    ctx = me.context()
+    ctx.append("system", ROLE_PROMPTS[role])
+    planner = me.acb().get("parent") or ""
+    team: dict = {}
+    handled = 0
+    while True:
+        msg = recv_until(me)
+        if msg is None:
+            me.exit(result=f"{role} 等消息超时，处理了 {handled} 条")
+            return
+        if msg.kind == "notify" and msg.text.startswith(DONE):
+            me.exit(result=f"{role} 收工，处理了 {handled} 条")
+            return
+        if not team:
+            team = read_team(me, planner or msg.from_)
+        ctx.append("user", msg.text)
+        if msg.refs:
+            ctx.map(msg.refs)  # 句柄传递：段映射进我的视图，正文不复制（7.2 节）
+        handle(me, ctx, team, msg)
+        handled += 1

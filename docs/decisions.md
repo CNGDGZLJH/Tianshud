@@ -34,6 +34,18 @@
 2. 白板上的“多机：substrate”：我们的理解是对的，指 Google 开源的 Agent Substrate。天枢只做单机，把它作为多机方向的对照和“未来工作”。
 3. 初赛不需要现场演示。演示视频仍按第 11 章准备，作为答辩材料。
 
+## 2026-11-29 场景一的四个角色和 5 个任务（安南）
+
+规划书没有写到、这次自己定的：
+
+- **被修的库**：humanize 4.12.3（MIT）和 toolz 1.0.0（BSD 3-Clause），纯 Python、没有依赖、导入快。快照只留包本身，去掉翻译和自带测试；`repos/` 排除在 ruff 之外，保持原样。
+- **角色怎么分工、怎么通信**：Planner 由任务启动，派生另外三个；派活、交接、打回都走信箱（7.1 节表 7.1 的用法），队伍名单放黑板 `swe-team-<Planner ID>`（键里不能有 `/`，路由 `{key}` 只匹配一段）。子 Agent 收到 `kind=notify`、正文以「收工」开头的消息就退出，Planner 再 `wait` 回收。Reviewer 最多打回 3 次。
+- **Agent 不知道库在哪**：工具的路径一律相对库的根目录，库的位置由 `POST /v1/tasks` 的 `workdir` 告诉 tianshud（新加字段，待三人同意），子 Agent 继承父 Agent 的。
+- **模拟服务的剧本按规则选回复**：每个角色一个文件，按「【角色：…】」「【任务：…】」标记匹配，第几条回复由视图里 assistant 消息的条数决定；这要求 tianshud 把模型回复追加进 Agent 的视图。原来按全局顺序给回复的数组剧本照旧能用。
+- **工具调用的回复格式**：和 `an/gateway` 对齐前，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用。
+- **SDK 的通信接口**：照第 7 章的名字加在 `Agent` 上：`send`、`recv`（超时返回 `None`）、`publish`、`subscribe`、`board(key)` 的 `get`/`cas`（冲突抛 `BoardConflictError`，带当前版本）；`wait` 加 `timeout_s`。
+- **run.py 的输出**：列名照 `bench/collect.py` 的 `COLUMNS`，末尾加 `task`、`n_agents` 两列（collect 会把多的列放到最后）；`cost_cny`、`p95_latency_ms` 先留空，等网关记账和事件流接上。
+
 ## 待定
 
 - [ ] 内核路线（一、二、三）：刘金河，11 月 20 日前定（规划书 2.3 节）

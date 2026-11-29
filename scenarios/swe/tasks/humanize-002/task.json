@@ -1,0 +1,8 @@
+{
+  "id": "humanize-002",
+  "repo": "humanize",
+  "issue": "文件大小是从 JSON 配置里读出来的字符串，比如 \"1536.5\" 或者 \"2e6\"，交给 naturalsize 以后直接抛 ValueError：invalid literal for int() with base 10。传整数字符串 \"4096\" 没问题，传 float 类型的 1536.5 也没问题。",
+  "bug_type": "类型转换",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}
