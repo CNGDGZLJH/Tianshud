@@ -18,12 +18,16 @@ var ErrInputNotAssigned = errors.New("sandbox: 未分配此输入文件")
 // 键是能力表检查过的逻辑路径，值必须是该路径的可信只读输入，不能由请求方提供。
 // 调用期间映射只读，文件由分配方保持打开，不在运行时按名称重新查找。
 type ReadFileRunner struct {
-	Inputs map[string]map[string]*os.File
+	Inputs  map[string]map[string]*os.File
+	CanRead func(role, name string) bool
 }
 
 func (ReadFileRunner) Level() Level { return L1 }
 
 func (r ReadFileRunner) Run(ctx context.Context, s Spec) (Result, error) {
+	if len(s.Cmd) >= 2 && (s.Cmd[0] == "list_dir" || s.Cmd[0] == "grep") {
+		return r.search(ctx, s)
+	}
 	if s.Level != L1 || s.Policy == "" || s.Agent == "" || len(s.Cmd) != 2 || s.Cmd[0] != "read_file" ||
 		s.Dir != "" || len(s.Env) != 0 || s.Cgroup != "" || s.Timeout < 0 {
 		return Result{}, fmt.Errorf("sandbox: L1 只读执行器不支持此请求")
