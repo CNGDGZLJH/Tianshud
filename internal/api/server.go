@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -295,13 +296,15 @@ func (s *Server) transitionsAgent(w http.ResponseWriter, r *http.Request) {
 // ---- tasks ----
 
 type createTaskReq struct {
-	ID     string          `json:"id,omitempty"`
-	Role   string          `json:"role"`
-	Parent string          `json:"parent,omitempty"`
-	Deps   []string        `json:"deps,omitempty"`
-	Prompt string          `json:"prompt,omitempty"`
-	Est    float64         `json:"est,omitempty"`
-	Demand sched.Resources `json:"demand,omitempty"`
+	ID      string          `json:"id,omitempty"`
+	Role    string          `json:"role"`
+	Parent  string          `json:"parent,omitempty"`
+	Deps    []string        `json:"deps,omitempty"`
+	Prompt  string          `json:"prompt,omitempty"`
+	Program []string        `json:"program,omitempty"`
+	Workdir string          `json:"workdir,omitempty"`
+	Est     float64         `json:"est,omitempty"`
+	Demand  sched.Resources `json:"demand,omitempty"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -314,6 +317,17 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.Program != nil || req.Workdir != "" {
+		caller, ok := r.Context().Value(peerKey{}).(peer)
+		if !ok || caller.uid != 0 {
+			writeErr(w, http.StatusForbidden, "only the local operator may submit a host program")
+			return
+		}
+		if len(req.Program) == 0 || req.Program[0] == "" || (req.Workdir != "" && !filepath.IsAbs(req.Workdir)) {
+			writeErr(w, http.StatusBadRequest, "expected nonempty program argv and absolute workdir")
+			return
+		}
+	}
 	if req.ID == "" {
 		n, err := s.ST.NextSeq("task")
 		if err != nil {
@@ -324,7 +338,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t := &sched.Task{
 		ID: req.ID, Role: req.Role, Parent: req.Parent,
-		Deps: req.Deps, Prompt: req.Prompt, Est: req.Est, Demand: req.Demand,
+		Program: req.Program, Workdir: req.Workdir, Deps: req.Deps, Prompt: req.Prompt, Est: req.Est, Demand: req.Demand,
 	}
 	if err := s.SC.Submit(t); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())

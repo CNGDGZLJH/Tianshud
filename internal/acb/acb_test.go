@@ -31,6 +31,7 @@ func TestCanTransitTable(t *testing.T) {
 	}{
 		{New, Ready, true},        // 准入通过
 		{New, Thinking, false},    // 不能跳过 READY
+		{Ready, Waiting, true},    // 空信箱阻塞
 		{Ready, Thinking, true},   // 被调度，发 LLM
 		{Ready, Suspended, true},  // 挂起
 		{Ready, Failed, true},     // READY 期崩溃（图 3.1 缺边，已报备 11.20）

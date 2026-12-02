@@ -50,6 +50,8 @@ type Task struct {
 	Role    string    `json:"role"`
 	Deps    []string  `json:"deps,omitempty"`
 	Prompt  string    `json:"prompt,omitempty"`
+	Program []string  `json:"program,omitempty"`
+	Workdir string    `json:"workdir,omitempty"`
 	CtxRefs []string  `json:"ctx_refs,omitempty"`
 	Demand  Resources `json:"demand"`
 	// Est 是首次执行前的时长估计（秒）。规划定义 4.1 未含此字段，作为可缺省

@@ -85,7 +85,7 @@ func run(cfgPath string, inputs []string) error {
 	capR := sched.Resources{CPU: float64(runtime.NumCPU()), Mem: 1e15, LLM: 1e9, KV: 1e9, VM: 1e9}
 	// sc 与 onStart 互相引用：先声明再赋值。
 	var sc *sched.Sched
-	onStart := taskStarter(lc,
+	onStart := taskStarter(lc, func(id, agent string) { sc.SetAgent(id, agent) },
 		func(id string, d time.Duration) { _ = sc.Complete(id, d, 0) },
 		func(id string) { _ = sc.Fail(id) })
 	sc = sched.New(capR, onStart)
@@ -129,10 +129,7 @@ func run(cfgPath string, inputs []string) error {
 	// recv 阻塞/唤醒经回调改 ACB 状态（THINKING→WAITING→READY）。
 	mb, err := bus.NewMemBus(
 		bus.WithLog(bus.NewStoreLog(st)),
-		bus.WithWaitHooks(
-			func(id string) { _ = lc.Transit(id, acb.Waiting, "bus-recv") },
-			func(id string) { _ = lc.Transit(id, acb.Ready, "bus-wake") },
-		),
+		bus.WithRecvWait(lc.BeginRecvWait),
 	)
 	if err != nil {
 		return fmt.Errorf("bus: %w", err)
@@ -180,25 +177,21 @@ func run(cfgPath string, inputs []string) error {
 	return nil
 }
 
-// taskStarter 是第 1 周的任务→进程接线：为任务起一个 sleep <ĉ> 的 L0 进程
-// （经 lifecycle 进专属 cgroup），进程终态后回填 Complete/Fail。
-// 第 2 周换成 gateway/mock_llm 驱动的真实 Agent。
-func taskStarter(lc *lifecycle.Manager,
+// taskStarter 将真实程序放进任务对应的 Agent。旧请求省略 program 时继续按 est 模拟。
+func taskStarter(lc *lifecycle.Manager, bind func(string, string),
 	complete func(id string, d time.Duration), fail func(id string)) sched.OnStart {
 	return func(t *sched.Task) {
-		est := t.Est
-		if est <= 0 {
-			est = 1
+		argv := t.Program
+		if len(argv) == 0 {
+			argv = []string{"sleep", fmt.Sprintf("%g", t.Est)}
 		}
-		a, err := lc.Spawn(lifecycle.SpawnRequest{
-			Role:   t.Role,
-			Policy: "default",
-			Cmd:    []string{"sleep", fmt.Sprintf("%g", est)},
-		})
+		a, err := lc.Spawn(lifecycle.SpawnRequest{Role: t.Role, Policy: "default", TaskID: t.ID, Workdir: t.Workdir, Cmd: argv})
 		if err != nil {
+			fail(t.ID)
 			slog.Warn("sched: spawn for task failed", "task", t.ID, "err", err)
 			return
 		}
+		bind(t.ID, a.ID)
 		go func(taskID, agentID string, started time.Time) {
 			st := waitTerminal(lc, agentID, 10*time.Minute)
 			elapsed := time.Since(started)
@@ -222,9 +215,10 @@ func waitTerminal(lc *lifecycle.Manager, id string, max time.Duration) acb.State
 		}
 		switch a.State {
 		case acb.Exited:
+			if a.ExitReason != "done" {
+				return acb.Failed
+			}
 			return acb.Exited
-		case acb.Failed:
-			return acb.Failed
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

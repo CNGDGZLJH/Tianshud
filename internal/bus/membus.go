@@ -32,8 +32,9 @@ type MemBus struct {
 	seq   atomic.Int64
 	log   Log
 
-	onWait func(agent string) // 进入阻塞前调用（lifecycle 注入：THINKING→WAITING）
-	onWake func(agent string) // 被唤醒后调用（WAITING→READY）
+	beginWait func(string) func()
+	onWait    func(agent string) // 进入阻塞前调用（lifecycle 注入：THINKING→WAITING）
+	onWake    func(agent string) // 被唤醒后调用（WAITING→READY）
 }
 
 // Option 配置 MemBus。
@@ -45,6 +46,11 @@ func WithLog(l Log) Option { return func(b *MemBus) { b.log = l } }
 // WithWaitHooks 注入等待/唤醒回调，由生命周期模块用来改 ACB 状态。
 func WithWaitHooks(onWait, onWake func(string)) Option {
 	return func(b *MemBus) { b.onWait, b.onWake = onWait, onWake }
+}
+
+// WithRecvWait 为每次阻塞收信取得独立的结束回调，支持并发和取消。
+func WithRecvWait(begin func(string) func()) Option {
+	return func(b *MemBus) { b.beginWait = begin }
 }
 
 // NewMemBus 创建总线，并把持久化里未投递的消息重新入队。
@@ -123,6 +129,15 @@ func (b *MemBus) Recv(ctx context.Context, agent string) (Message, error) {
 		b.delivered(m)
 		return m, nil
 	default:
+	}
+	if b.beginWait != nil {
+		if err := ctx.Err(); err != nil {
+			return Message{}, err
+		}
+		end := b.beginWait(agent)
+		if end != nil {
+			defer end()
+		}
 	}
 	if b.onWait != nil {
 		b.onWait(agent)

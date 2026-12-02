@@ -26,14 +26,15 @@ var (
 
 // Manager 持有全部 ACB 的内存态；SQLite 是它的落盘副本。
 type Manager struct {
-	mu      sync.Mutex
-	store   *store.Store
-	cg      *cgroup.Manager
-	acbs    map[string]*acb.ACB
-	cmds    map[string]*exec.Cmd // 运行中的进程（Recover 收养的没有）
-	gens    map[string]int       // 代数：Restart 后旧 watch 结果作废
-	killed  map[string]bool      // Kill 与 watch 的会合标记
-	waiters map[string]map[chan struct{}]bool
+	mu        sync.Mutex
+	store     *store.Store
+	cg        *cgroup.Manager
+	acbs      map[string]*acb.ACB
+	cmds      map[string]*exec.Cmd // 运行中的进程（Recover 收养的没有）
+	gens      map[string]int       // 代数：Restart 后旧 watch 结果作废
+	killed    map[string]bool      // Kill 与 watch 的会合标记
+	recvWaits map[string]*recvWait
+	waiters   map[string]map[chan struct{}]bool
 
 	// OnFailed 是 supervisor 钩子（非零退出时异步调用）。
 	OnFailed func(id, reason string)
@@ -42,22 +43,24 @@ type Manager struct {
 func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
 	return &Manager{
 		store: st, cg: cg,
-		acbs:    map[string]*acb.ACB{},
-		cmds:    map[string]*exec.Cmd{},
-		gens:    map[string]int{},
-		killed:  map[string]bool{},
-		waiters: map[string]map[chan struct{}]bool{},
+		acbs:      map[string]*acb.ACB{},
+		cmds:      map[string]*exec.Cmd{},
+		gens:      map[string]int{},
+		killed:    map[string]bool{},
+		recvWaits: map[string]*recvWait{},
+		waiters:   map[string]map[chan struct{}]bool{},
 	}
 }
 
 // SpawnRequest 描述一次 Agent 创建。
 type SpawnRequest struct {
-	Role         string
-	Parent       string
-	Policy       string
-	Quota        acb.Quota
-	SandboxLevel int
-	Cmd          []string // argv，必填（第 1 周 L0/L1：本地进程）
+	TaskID, Workdir string
+	Role            string
+	Parent          string
+	Policy          string
+	Quota           acb.Quota
+	SandboxLevel    int
+	Cmd             []string // argv，必填（第 1 周 L0/L1：本地进程）
 }
 
 // Spawn 创建 Agent 进程并直接落入其专属 cgroup
@@ -70,8 +73,15 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	defer m.mu.Unlock()
 
 	if req.Parent != "" {
-		if _, ok := m.acbs[req.Parent]; !ok {
+		parent, ok := m.acbs[req.Parent]
+		if !ok {
 			return nil, fmt.Errorf("spawn: parent %s not found", req.Parent)
+		}
+		if req.Workdir == "" {
+			req.Workdir = parent.Workdir
+		}
+		if req.TaskID == "" {
+			req.TaskID = parent.TaskID
 		}
 	}
 	seq, err := m.store.NextSeq("agent_seq")
@@ -110,6 +120,7 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	defer func() { _ = f.Close() }()
 
 	cmd := exec.Command(req.Cmd[0], req.Cmd[1:]...)
+	cmd.Dir = req.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
 	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
@@ -125,7 +136,7 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 		CgroupPath: m.cg.Root + "/" + id, PID: cmd.Process.Pid,
 		Sandbox: acb.Sandbox{Level: req.SandboxLevel},
 		Quota:   req.Quota, Policy: req.Policy,
-		Cmdline: req.Cmd,
+		Cmdline: req.Cmd, Workdir: req.Workdir, TaskID: req.TaskID,
 	}
 	m.acbs[id] = a
 	m.cmds[id] = cmd
@@ -203,6 +214,9 @@ func (m *Manager) transitLocked(a *acb.ACB, to acb.State, reason string) error {
 	}
 	if err := m.store.AppendTransition(a.ID, from, to, reason); err != nil {
 		return err
+	}
+	if from == acb.Waiting {
+		delete(m.recvWaits, a.ID)
 	}
 	a.State = to
 	a.Updated = time.Now()
@@ -342,6 +356,7 @@ func (m *Manager) Restart(id string) error {
 	}
 	defer func() { _ = f.Close() }()
 	cmd := exec.Command(a.Cmdline[0], a.Cmdline[1:]...)
+	cmd.Dir = a.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
 	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
