@@ -10,7 +10,7 @@
 | `E2_tokens.py` | `tokens_prompt`、`tokens_cached` | 每个任务的 prompt token，按缓存命中、未命中堆叠，柱顶写命中率 |
 | `E2_cost.py` | `cost_cny`、`success` | 每个任务的费用和任务成功率 |
 | `E3_startup.py` | `start_latency_ms`、`mem_mb` | 各级沙箱的启动延迟（对数轴）和内存 |
-| `E4_recovery.py` | `fault_p`、`success`、`recovery_s`（没有就画 `blast_radius`） | 故障概率对成功率、恢复时间的影响 |
+| `E4_recovery.py` | `fault_prob`（旧名 `fault_p`）、`success_rate`（没有就用 `success`）、`recovery_s_mean`、`blast_radius`、`blocked` | 故障概率对成功率、恢复时间、受影响节点数的影响 |
 | `E5_bytes.py` | `bytes`、`tokens` | 传消息和传句柄的传输量（对数轴） |
 | `E6_block.py` | `block_rate`、`false_block_rate` | 拦截率和误拦率 |
 | `E7_overhead.py` | `latency_us`、`makespan_s` | 空操作调用延迟；开关探针的场景总时间 |
