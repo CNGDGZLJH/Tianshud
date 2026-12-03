@@ -1,0 +1,8 @@
+{
+  "id": "inflection-003",
+  "repo": "inflection",
+  "issue": "inflection.pluralize 对首字母大写的不可数名词会加 s：pluralize('Sheep') 得到 'Sheeps'，pluralize('Information') 得到 'Informations'；小写的 'sheep' 是对的。句首的词都是大写，所以经常碰到。",
+  "bug_type": "其他",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

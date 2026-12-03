@@ -1,0 +1,11 @@
+--- a/humanize/number.py
++++ b/humanize/number.py
+@@ -514,7 +514,7 @@
+     if floor is not None and value < floor:
+         value = floor
+         token = floor_token
+-    elif ceil is not None and value > ceil:
++    elif ceil is not None and value >= ceil:
+         value = ceil
+         token = ceil_token
+     else:

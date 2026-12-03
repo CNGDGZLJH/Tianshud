@@ -5,7 +5,7 @@
 // 三个后端（模拟服务、DeepSeek、vLLM）都走 OpenAI 兼容协议（OpenAIBackend）。
 // 第 1 周（第 4 章第 5 步）：按后端限流（并发数、每分钟 token 数的令牌桶）、
 // 按 Agent 优先级出队、用量记账和全局 token 上限，见 router.go、lane.go。
-// KV 准入、缓存亲和第 3 周做，现在只留了接口（KVAdmission、Affinity、Request.Prefix）。
+// 第 3 周（6.6 节）：KV 准入（KVLimit）和缓存亲和（lane.pickLocked 按前缀指纹出队，Gateway.route 按指纹选实例）。
 package gateway
 
 import (

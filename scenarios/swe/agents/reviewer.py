@@ -3,7 +3,7 @@
 打回超过 MAX_ROUNDS 次就告诉 Planner 放弃。负责人：安南。
 """
 
-from common import MAX_ROUNDS, ROLE_TOOLS, task_tag, think, worker
+from common import GIVE_UP, MAX_ROUNDS, ROLE_TOOLS, send, task_tag, think, worker
 
 
 class Reviewer:
@@ -18,10 +18,10 @@ class Reviewer:
             return
         self.rejects += 1
         if self.rejects > MAX_ROUNDS:
-            me.send(team["planner"], f"放弃{tag}：打回 {MAX_ROUNDS} 次仍未通过", kind="reply")
+            me.send(team["planner"], f"{GIVE_UP}{tag}：打回 {MAX_ROUNDS} 次仍未通过", kind="reply")
             return
         seg = ctx.append("user", f"【审查意见】{opinion}", kind="task")
-        me.send(team["coder"], f"补丁打回，请按审查意见修改{tag}", refs=[seg])
+        send(me, team["coder"], f"补丁打回，请按审查意见修改{tag}", refs=[seg])
 
 
 if __name__ == "__main__":

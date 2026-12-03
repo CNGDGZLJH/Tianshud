@@ -20,6 +20,16 @@ type Config struct {
 	PoliciesDir string        `yaml:"policies_dir"` // 能力表目录
 	Enforcer    string        `yaml:"enforcer"`     // noop、cgroup、sched_ext
 	Gateway     GatewayConfig `yaml:"gateway"`
+	Context     ContextConfig `yaml:"context"`
+}
+
+// ContextConfig 是上下文管理器的配置（第 6 章，安南维护）。做 E2 消融实验时逐项打开。
+type ContextConfig struct {
+	Budget         int    `yaml:"budget"`          // 每个 Agent 视图默认的 token 预算，超了按算法 6.1 压缩；0 表示不限
+	Layout         string `yaml:"layout"`          // stable（默认，稳定前缀布局）或 naive（框架默认顺序，对照用）
+	SwapOut        *bool  `yaml:"swap_out"`        // 超过 2000 token 的工具结果换出成存根，默认开
+	Compress       string `yaml:"compress"`        // 超预算时怎么压：swap-drop（默认，换出和丢弃）、full（再加摘要）、off
+	SummaryBackend string `yaml:"summary_backend"` // 摘要用的后端，空表示用网关的默认后端
 }
 
 // GatewayConfig 是模型网关的配置。
@@ -37,6 +47,11 @@ type Backend struct {
 	APIKeyEnv    string `yaml:"api_key_env"`    // 例如 DEEPSEEK_API_KEY
 	MaxInflight  int    `yaml:"max_inflight"`   // 最大并发
 	TokensPerMin int64  `yaml:"tokens_per_min"` // 每分钟 token 数
+	// 缓存亲和与 KV 准入（6.6 节、4.6 节第 3 条），由模型网关使用
+	AffinityWindow   int     `yaml:"affinity_window"`    // 亲和的优先级窗口，1 只在同优先级里亲和，0 关闭
+	Group            string  `yaml:"group"`              // 同组的后端是同一模型的几个实例，按前缀指纹选实例
+	KVCapacityTokens int64   `yaml:"kv_capacity_tokens"` // KV cache 容量（token），0 不做 KV 准入
+	KVRatio          float64 `yaml:"kv_ratio"`           // KV 占用上限，默认 0.9
 }
 
 // Load 读配置文件并填默认值。

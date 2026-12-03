@@ -82,6 +82,7 @@ func usage() {
   wait    ID [--state EXITED] [--timeout 30s]
   tasks
   task-add --role R [--id ID] [--deps A,B] [--est 4] [--cpu 1]
+  ctx     ID                      列出 Agent 上下文视图里的段和引用计数
 `)
 	os.Exit(2)
 }
@@ -119,6 +120,8 @@ func main() {
 		err = cmdTasks(args[1:])
 	case "task-add":
 		err = cmdTaskAdd(args[1:])
+	case "ctx":
+		err = cmdCtx(args[1:])
 	default:
 		usage()
 	}
@@ -325,4 +328,52 @@ func cmdTaskAdd(args []string) error {
 	}
 	fmt.Printf("%s\t%s\t%s\trank=%.2f\n", t.ID, t.Role, t.State, t.Rank)
 	return nil
+}
+
+// cmdCtx：tsctl ctx ID，按拼 prompt 的顺序列出视图里的段（6.9 节验收：能看到引用计数）。
+func cmdCtx(args []string) error {
+	if len(args) != 1 {
+		usage()
+	}
+	var v struct {
+		Agent    string `json:"agent"`
+		Version  int    `json:"version"`
+		Budget   int    `json:"budget"`
+		Tokens   int    `json:"tokens"`
+		Blobs    int    `json:"blobs"`
+		Segments []struct {
+			ID     string `json:"id"`
+			Kind   string `json:"kind"`
+			Role   string `json:"role"`
+			Owner  string `json:"owner"`
+			Tokens int    `json:"tokens"`
+			Refs   int    `json:"refs"`
+			Taint  bool   `json:"taint"`
+			Full   string `json:"full"`
+		} `json:"segments"`
+	}
+	if err := do("GET", "/v1/agents/"+args[0]+"/ctx", nil, &v); err != nil {
+		return err
+	}
+	budget := "不限"
+	if v.Budget > 0 {
+		budget = fmt.Sprint(v.Budget)
+	}
+	fmt.Printf("%s 的视图：版本 %d，%d 段，约 %d token，预算 %s（全局共 %d 份正文）\n",
+		v.Agent, v.Version, len(v.Segments), v.Tokens, budget, v.Blobs)
+	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "SEG\tKIND\tROLE\tOWNER\tTOKENS\tREFS\tTAINT\tNOTE")
+	short := func(id string) string { return id[:min(12, len(id))] }
+	for _, s := range v.Segments {
+		owner, note := s.Owner, ""
+		if owner == "" {
+			owner = "-"
+		}
+		if s.Full != "" {
+			note = "存根 → " + short(s.Full)
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%t\t%s\n",
+			short(s.ID), s.Kind, s.Role, owner, s.Tokens, s.Refs, s.Taint, note)
+	}
+	return w.Flush()
 }

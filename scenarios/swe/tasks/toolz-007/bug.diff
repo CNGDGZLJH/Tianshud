@@ -1,0 +1,11 @@
+--- a/toolz/itertoolz.py
++++ b/toolz/itertoolz.py
+@@ -978,7 +978,7 @@
+     See also:
+         heapq.nlargest
+     """
+-    if key is not None and not callable(key):
++    if key is not None and callable(key):
+         key = getter(key)
+     return tuple(heapq.nlargest(k, seq, key=key))
+ 

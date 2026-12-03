@@ -1,0 +1,8 @@
+{
+  "id": "humanize-008",
+  "repo": "humanize",
+  "issue": "humanize.intcomma 传字符串的时候会把小数吃掉：intcomma('1234.5') 得到 '1,234'，传数字 1234.5 却是 '1,234.5'。我们表格里的金额都是从 CSV 读进来的字符串，结果全被截成了整数。",
+  "bug_type": "类型转换",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}
