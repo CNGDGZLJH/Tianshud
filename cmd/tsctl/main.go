@@ -83,6 +83,8 @@ func usage() {
   tasks
   task-add --role R [--id ID] [--deps A,B] [--est 4] [--cpu 1]
   ctx     ID                      列出 Agent 上下文视图里的段和引用计数
+  audit   verify [--config F] [--head H] [FILE]   校验工具审计日志的哈希链（不经 tianshud）
+  policy  check [DIR]             按 tianshud 启动时的规则校验能力表（默认 policies）
 `)
 	os.Exit(2)
 }
@@ -122,6 +124,10 @@ func main() {
 		err = cmdTaskAdd(args[1:])
 	case "ctx":
 		err = cmdCtx(args[1:])
+	case "audit":
+		err = cmdAudit(args[1:], os.Stdout)
+	case "policy":
+		err = cmdPolicy(args[1:], os.Stdout)
 	default:
 		usage()
 	}

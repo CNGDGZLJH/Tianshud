@@ -74,17 +74,23 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 		inputs[agent][name] = f
 	}
 	audit, err := os.OpenFile(filepath.Join(cfg.DataDir, "tool-audit.jsonl"),
-		os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+		os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("打开工具审计日志: %w", err)
 	}
 	files = append(files, audit)
+	toolAudit, err := obs.OpenToolAudit(audit, events)
+	if err != nil {
+		return nil, nil, fmt.Errorf("接续工具审计日志的哈希链: %w", err)
+	}
+	// 最后一行没有后继，改了它链上看不出来；把末端哈希留在服务日志里，tsctl audit verify 时对照
+	slog.Info("审计链末端", "file", audit.Name(), "head", toolAudit.Head())
 	ready = true
 	service := &api.ToolService{
 		Executor: &policy.Executor{Policies: policies, Tools: map[string]policy.ToolBuilder{
 			"read_file": policy.BuildReadFile, "list_dir": policy.BuildListDir, "grep": policy.BuildGrep,
 		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead}}},
-		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
+		Results: ctxmgr.NewManager(), Audit: toolAudit,
 	}
 	if cfg.M1WorkRoot != "" {
 		service.Executor.Tools["bash"] = policy.BuildM1Command
