@@ -79,3 +79,14 @@ Analyst → Reporter 的结论；段正文不复制，所以不计。
 报告答全，Agent 数 5 到 6 个，`msg_bytes` 740 到 1098 字节。共享段、句柄授权（!19）、总线、黑板都走的是真 daemon。
 但 Analyst 的 `bash` 没有真正执行：当时 `policies/` 里还没有这三个角色的能力表（现已起草，见 !29，待王浩审定），也还没有受限执行器，
 工具调用被拒以后，模拟服务的剧本照样给出结论，所以答案数字来自剧本。用真模型跑之前要等执行器。
+
+12-04 补上了 Analyst 的受限执行（`an/wh-analyst-bash`，issue #7 第一块）：`configs/m1.yaml` 下 analyst 的
+`python3 - <<'EOF'` 在 bwrap 里真正执行，任务目录只读挂成 `/work/repo`、无网络、`/tmp` 私有，有内存、CPU、输出上限。
+所以 `run.py` 的工作目录改名为 `repo`（受限执行器认 `<m1_workroot>/<任务>/repo`）。在 openEuler 上验收：
+
+```bash
+make build && scripts/data-accept.sh --verify   # root；和别人共用机器时外面套 flock
+```
+
+`--verify` 用 `gen_verify.py` 生成的验证剧本：Analyst 要在上下文里看到脚本真正算出的输出行才给结论，
+Reporter 要看到全部正确结论才写报告，所以判分通过就说明数字来自沙箱里的执行。去掉 analyst 的 `bash` 权限作对照，5 个任务全部判失败。
