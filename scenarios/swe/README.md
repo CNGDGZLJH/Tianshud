@@ -121,12 +121,22 @@ bin/tsctl -sock /tmp/ts.sock ps
 
 `tests/test_run.py` 就是这样把 5 个任务各跑一遍，检查隐藏测试通过、4 个 Agent 都经过 READY、THINKING、WAITING、EXITED，打回重做能走通，剧本里没有的任务最后判失败。
 
-## 接入 tianshud 还差什么（2026-11-29）
+## 接入 tianshud 还差什么（2026-12-03 联调后更新）
 
-场景一在真 tianshud 上从头跑到尾，还要下面几样（括号里是负责人）。第 1 项不做，Planner 起不来：
+12 月 3 日在 openEuler 虚拟机上用 main（09e2737）合 !18、!19 跑了场景一，过程和数据见 [M1 联调记录](../../docs/notes/2026-12-03-M1联调.md)。结论：**真 tianshud 加模拟服务，只差工具这一块**。用一个只供联调的宿主执行替身顶上 `bash` 和三个只读工具、再补一行授权以后，5 个任务全部跑通、隐藏测试全过，`noop` 和 `cgroup` 两种执行器模式都试过。
 
-1. **任务启动 Agent 程序**（刘金河）：`cmd/tianshud` 的 `taskStarter` 现在给任务起 `sleep`。`run.py` 在 `POST /v1/tasks` 里多带了 `program`（Agent 程序的 argv）和 `workdir`（库的工作目录）两个字段，需要 tianshud 照 `program` 启动、把 ACB 的 `task_id` 设成这个任务、任务的 `agent_id` 回填。这两个是新加的请求字段，要三人同意后写进 `docs/api.md`。
-2. **工具**（王浩）：现在只装配了 `read_file`，而且只能读启动时 `-tool-input` 指定的文件。场景一要 `list_dir`、`grep`、`read_file`、`bash`，在 `workdir`（沙箱里的 `/work/repo`）里执行；`policies/` 里还要有 planner、tester、reviewer 的能力表（现在只有 coder）。`bash` 在 coder 能力表里是 L3，M1 用 L1 跑需要在能力表里调。
-3. **状态联动**（刘金河）：总线的等待回调把 Agent 从 THINKING 改成 WAITING；Agent 在 READY 时调 `recv`，按表 3.1 READY 不能直接到 WAITING，状态不变。`tsctl ps` 要看到 WAITING，需要 `/llm` 结束时 Agent 留在 THINKING，或者表 3.1 补 READY→WAITING 的边。
+已经解决的：
 
-已经解决的（`an/gateway`，MR !15，未合并）：`/v1/agents/{id}/llm` 和 `/v1/ctx/*` 已接通，模型回复存成历史段追加进视图，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用，和这里的剧本一致；tianshud 给 Agent 进程设了 `TIANSHU_AGENT_ID`。通过 refs 发给别人的段（issue、计划、审查意见）用 `kind="task"` 新建，因为 `history` 是私有段，7.2 节规定默认不允许分享。
+- 任务启动 Agent 程序、子 Agent 继承任务和工作目录（!17，已合并）。
+- READY→WAITING 的状态联动（!17，已合并）。`tsctl ps` 和状态转移记录里 4 个角色都经过 READY、THINKING、WAITING、EXITED。
+- `/v1/agents/{id}/llm`、`/v1/ctx/*`（!15，已合并）。
+
+还差的（括号里是负责人，前三项不做完 M1 验收过不了）：
+
+1. **`bash` 执行器**（王浩）：Coder 打补丁、取 `git diff`，Tester 跑测试都靠它，现在返回 503「所需的工具执行器未就绪」。方案见 `internal/sandbox/README.md`「M1 受限执行方案」。
+2. **工具的工作目录**（王浩、刘金河）：`read_file`、`list_dir`、`grep` 只认 tianshud 启动时用 `-tool-input` 按 Agent ID 分配的文件，场景里的 Agent 是运行时派生的，Planner 的 `grep`、`read_file` 全部 403「该输入未分配给此 Agent」。需要按 ACB 的 `workdir`（!17 已经从任务传到 ACB）在沙箱里挂成 `/work/repo`。
+3. **工具结果段授权**（刘金河，!19）：段按内容去重，Planner 先读过 `humanize/filesize.py`，Coder 再读同一个文件拿到的段属主是 Planner，`ctx.map()` 得到 403，Coder 崩溃。`internal/api/tool.go` 在 `Put` 之后补 `t.Results.Grant(id, []string{handle})` 即可，联调时已验证。
+4. **崩溃后丢活**（刘金河、安南）：总线在 `recv` 时就确认投递。Coder 处理中崩溃，supervisor 把它重启以后收不到原来那条活，4 个 Agent 互相等到 `run.py` 超时（600 秒）。场景这边（安南）要把工具失败兜住，不让一次失败变成崩溃（`coder.py` 里直接调的 `git diff` 现在没有兜底）；运行时这边可以考虑处理完再确认，或者重启时重投最后一条没处理完的消息。
+5. **工具非零退出没有句柄**（王浩）：工具退出码不为 0 时返回 500、不存段。Tester 的测试没过时拿不到日志句柄，没法把失败日志交给 Reviewer。建议非零退出也存成段，返回 `exit_code` 和 `handle`。
+6. **Agent 进程的输出没有接出来**（刘金河）：Agent 的标准输出、标准错误丢掉了，崩溃时只能看状态转移猜原因。建议写到 `data_dir/agents/<id>.log`，联调时临时这样做过。
+7. 小问题（刘金河）：子 Agent 的 POLICY 列是空的；`tsctl ps` 按字符串排序（`a-10` 排在 `a-2` 前面）；正常退出的 Agent 的 CPU_USEC、MEM_PEAK 是 0。
