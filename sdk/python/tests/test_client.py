@@ -22,6 +22,8 @@ ROUTES = {
     ("POST", "/v1/agents/a-1/tool"): {"handle": "seg:77ab03", "exit_code": 0},
     ("POST", "/v1/agents"): {"id": "a-2"},
     ("GET", "/v1/agents/a-2/wait"): {"id": "a-2", "state": "EXITED", "exit_reason": "done"},
+    ("GET", "/v1/agents/a-1/ctx"): {"agent": "a-1", "version": 3, "tokens": 40, "segments": []},
+    ("GET", "/v1/ctx/segments/seg:77ab03"): {"id": "seg:77ab03", "content": "段 seg:9f 第 1–2 行"},
 }
 
 
@@ -125,3 +127,19 @@ def test_self_requires_agent_id(sock, monkeypatch):
     monkeypatch.delenv("TIANSHU_AGENT_ID", raising=False)
     with pytest.raises(RuntimeError):
         tianshu.connect(sock).self()
+
+
+def test_context_read_view_unmap(sock):
+    """换入：ctx.read 调内置工具 ctx_read，把结果映射进视图，再读回正文；view、unmap 走视图接口。"""
+    ctx = tianshu.connect(sock, agent_id="a-1").self().context()
+    assert ctx.read("seg:9f", 1, 2) == "段 seg:9f 第 1–2 行"
+    assert ctx.view()["version"] == 3
+    ctx.unmap(["seg:77ab03"])
+    calls = [(m, p, b) for m, p, _, b in FakeDaemon.seen]
+    assert calls == [
+        ("POST", "/v1/agents/a-1/tool", {"name": "ctx_read", "args": {"id": "seg:9f", "start": 1, "end": 2}}),
+        ("POST", "/v1/agents/a-1/ctx", {"op": "map", "refs": ["seg:77ab03"]}),
+        ("GET", "/v1/ctx/segments/seg:77ab03", None),
+        ("GET", "/v1/agents/a-1/ctx", None),
+        ("POST", "/v1/agents/a-1/ctx", {"op": "unmap", "refs": ["seg:77ab03"]}),
+    ]
