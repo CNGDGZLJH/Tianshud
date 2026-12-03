@@ -81,6 +81,9 @@ func run(cfgPath string, inputs []string) error {
 	}
 
 	lc := lifecycle.NewManager(st, cgm)
+	if err := lc.EnableExitRecords(filepath.Join(cfg.DataDir, "exits")); err != nil {
+		return err
+	}
 	_ = supervisor.New(lc, st, 3, time.Minute) // 钩子已接管 lc.OnFailed
 
 	capR := sched.Resources{CPU: float64(runtime.NumCPU()), Mem: 1e15, LLM: 1e9, KV: 1e9, VM: 1e9}
@@ -90,6 +93,11 @@ func run(cfgPath string, inputs []string) error {
 		func(id string, d time.Duration) { _ = sc.Complete(id, d, 0) },
 		func(id string) { _ = sc.Fail(id) })
 	sc = sched.New(capR, onStart)
+	tasks, err := st.LoadTasks()
+	if err != nil {
+		return fmt.Errorf("恢复任务表: %w", err)
+	}
+	sc.Restore(tasks, st.PutTask)
 
 	// Enforcer：把调度类别落到内核（4.7）。sched_ext 路线第 3 周才有 ScxEnforcer，
 	// 这里先按 cgroup 权重落地；noop 用于无 root 的开发。
@@ -113,7 +121,44 @@ func run(cfgPath string, inputs []string) error {
 	}
 
 	if err := lc.Recover(); err != nil {
-		slog.Warn("recover 带病启动", "err", err) // 非致命
+		return fmt.Errorf("收养 Agent: %w", err)
+	}
+
+	// 重新关联任务的根 Agent，避免已有进程被重复准入。
+	roots := map[string]*acb.ACB{}
+	for _, a := range lc.List() {
+		if a.TaskID != "" && a.Parent == "" {
+			roots[a.TaskID] = a
+		}
+	}
+	for _, t := range sc.List() {
+		if t.State != sched.Running {
+			continue
+		}
+		a := roots[t.ID]
+		if a == nil || a.State == acb.Failed {
+			if err := sc.Fail(t.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		sc.SetAgent(t.ID, a.ID)
+		limit := 10 * time.Minute
+		if t.TimeoutS > 0 {
+			limit = time.Duration(t.TimeoutS) * time.Second
+		}
+		go func(t *sched.Task, a *acb.ACB) {
+			var err error
+			remaining := time.Until(a.Created.Add(limit))
+			if (a.State == acb.Exited && a.ExitReason == "done") || (a.State != acb.Exited && waitTerminal(lc, a.ID, remaining) == acb.Exited) {
+				err = sc.Complete(t.ID, time.Since(a.Created), 0)
+			} else {
+				err = sc.Fail(t.ID)
+			}
+			if err != nil {
+				slog.Error("恢复任务终态失败", "task", t.ID, "err", err)
+			}
+		}(t, a)
 	}
 
 	// 活跃监听者探测：避免两个 tianshud 抢同一 socket。
