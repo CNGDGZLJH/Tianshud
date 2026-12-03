@@ -55,21 +55,25 @@ def tool_defs(tools: list[str]) -> list[dict]:
 
 
 def parse_tool_call(text: str) -> dict | None:
-    """和 gateway.ParseToolCall 一致：整个回复（可以包在 ```json 代码块里）是带非空 tool 字段的 JSON 对象。"""
+    """和 gateway.ParseToolCall 一致：去掉开头的 <think>…</think> 思考块后（可以包在 ```json 代码块里），
+    以带非空 tool 字段的 JSON 对象开头。一条回复里连写几个调用只取第一个；tool 是 none、null 时视为不调工具。"""
     s = (text or "").strip()
+    if s.startswith("<think>") and "</think>" in s:
+        s = s.split("</think>", 1)[1].strip()
     if s.startswith("```"):
         rest = s[3:]
         rest = rest[4:] if rest.startswith("json") else rest
-        rest = rest.strip()
-        if rest.endswith("```"):
-            s = rest[:-3].strip()
+        if "```" in rest:
+            s = rest.split("```", 1)[0].strip()
     if not s.startswith("{"):
         return None
     try:
-        obj = json.loads(s)
+        obj, _ = json.JSONDecoder().raw_decode(s)
     except ValueError:
         return None
-    if not isinstance(obj, dict) or not isinstance(obj.get("tool"), str) or not obj["tool"]:
+    if not isinstance(obj, dict) or not isinstance(obj.get("tool"), str):
+        return None
+    if obj["tool"].strip().lower() in ("", "none", "null"):
         return None
     args = obj.get("args")
     return {"name": obj["tool"], "args": args if isinstance(args, dict) else {}}

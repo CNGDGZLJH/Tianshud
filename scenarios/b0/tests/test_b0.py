@@ -242,3 +242,24 @@ def test_tool_failure_goes_into_history(tmp_path):
 def test_parse_args_defaults():
     a = b0swe.parse(["--task", "x"])
     assert isinstance(a, argparse.Namespace) and a.config == "B0" and a.backend == ""
+
+
+def test_parse_tool_call_qwen3_like_gateway():
+    """和 internal/gateway/reply_test.go 的 TestParseToolCallQwen3 同一组输入。"""
+    reply = (
+        "<think>\n先读文件，再搜索。\n</think>\n\n"
+        '{"tool": "read_file", "args": {"path": "repo/calc.py"}}\n'
+        '{"tool": "grep", "args": {"path": "repo", "pattern": "def add"}}\n'
+        '{"tool": "none", "args": {"message": "add 做加法"}}'
+    )
+    assert parse_tool_call(reply) == {"name": "read_file", "args": {"path": "repo/calc.py"}}
+    for s in (
+        '{"tool": "none", "args": {"message": "完成"}}',
+        "<think>想好了</think>\nadd 函数返回 a + b。",
+        "<think>没写完的思考",
+    ):
+        assert parse_tool_call(s) is None
+    assert parse_tool_call('```json\n{"tool": "list_dir", "args": {}}\n```\n后面的话') == {
+        "name": "list_dir",
+        "args": {},
+    }
