@@ -34,7 +34,18 @@ from collect import COLUMNS  # noqa: E402
 
 import tianshu  # noqa: E402
 
-EXTRA = ["n_agents", "n_done", "n_failed", "n_blocked", "faults", "layers", "fanout", "shared_ratio", "workload", "n_timeout"]
+EXTRA = [
+    "n_agents",
+    "n_done",
+    "n_failed",
+    "n_blocked",
+    "faults",
+    "layers",
+    "fanout",
+    "shared_ratio",
+    "workload",
+    "n_timeout",
+]
 POLL_S = 0.2
 DONE, FAILED = "DONE", "FAILED"
 

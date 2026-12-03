@@ -145,7 +145,9 @@ def test_crash_blocks_descendants(daemon, tmp_path):
 def test_hang_counts_as_timeout(daemon, tmp_path):
     """第 0 层全部挂住：超时后它们记作超时，下游全部受阻，不能算成 0 失败 0 受阻。"""
     sock, _ = daemon
-    row = run_once(sock, tmp_path, "--fault-prob", "1.0", "--fault-mix", '{"hang": 1}', "--hang-s", "30", "--timeout", "2")
+    row = run_once(
+        sock, tmp_path, "--fault-prob", "1.0", "--fault-mix", '{"hang": 1}', "--hang-s", "30", "--timeout", "2"
+    )
     roots = gen.stats(gen.generate(SMOKE, 5))["widths"][0]
     assert row["success"] == "0" and row["n_done"] == "0"
     assert (int(row["n_timeout"]), int(row["n_blocked"])) == (roots, SMOKE.n_agents - roots)
