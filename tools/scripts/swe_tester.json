@@ -82,6 +82,238 @@
         },
         "测试通过：issue 里描述的情况都符合预期。"
       ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-004】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import natural_list\nassert natural_list(['apple', 'banana', 'orange']) == 'apple, banana and orange'\nassert natural_list([1, 2, 3, 4]) == '1, 2, 3 and 4'\nassert natural_list(['a', 'b']) == 'a and b'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-005】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import apnumber\nassert apnumber(0) == 'zero', apnumber(0)\nassert apnumber('0') == 'zero'\nassert [apnumber(n) for n in (5, 9, 10, -1)] == ['five', 'nine', '10', '-1']\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-006】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import apnumber\nassert apnumber('foo') == 'foo'\nassert apnumber('') == ''\nassert apnumber(None) == 'None'\nassert apnumber('7') == 'seven'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-007】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport datetime as dt\nfrom humanize import naturalday\nassert naturalday(dt.date(2020, 3, 5)) == 'Mar 05', naturalday(dt.date(2020, 3, 5))\nassert naturalday(dt.date(2020, 3, 5), '%Y-%m-%d') == '2020-03-05'\nassert naturalday(dt.date.today()) == 'today'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-008】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import intcomma\nassert intcomma('1234.5') == '1,234.5', intcomma('1234.5')\nassert intcomma('9876543.21') == '9,876,543.21'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。",
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import intcomma\nassert intcomma('1234.5') == '1,234.5', intcomma('1234.5')\nassert intcomma('9876543.21') == '9,876,543.21'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：humanize-009】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom humanize import clamp\nassert clamp(0.99, format='{:.0%}', ceil=0.99) == '99%'\nassert clamp(5, ceil=5) == '5'\nassert clamp(0.999, format='{:.0%}', ceil=0.99) == '>99%'\nassert clamp(0.0001, floor=0.01) == '<0.01'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-003】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import tail\nassert tail(2, (x for x in range(5))) == (3, 4)\nassert tail(2, iter([1, 2, 3])) == (2, 3)\nassert tail(2, [10, 20, 30]) == [20, 30]\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-004】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import partition_all\nassert list(partition_all(2, [1, 2, 3, 4, 5])) == [(1, 2), (3, 4), (5,)]\nassert list(partition_all(3, list(range(8))))[-1] == (6, 7)\nassert list(partition_all(2, iter([1, 2, 3]))) == [(1, 2), (3,)]\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-005】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import update_in\nassert update_in({}, ['a'], lambda x: x) == {'a': None}\nassert update_in({}, ['a', 'b'], lambda x: x is None) == {'a': {'b': True}}\nassert update_in({}, ['a'], lambda x: x + 1, default=10) == {'a': 11}\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-006】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import take_nth\nassert list(take_nth(2, [10, 20, 30, 40, 50])) == [10, 30, 50]\nassert list(take_nth(3, range(10))) == [0, 3, 6, 9]\nassert list(take_nth(1, 'abc')) == ['a', 'b', 'c']\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-007】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import topk\nassert topk(1, [(1, 'a'), (3, 'b'), (2, 'c')], key=0) == ((3, 'b'),)\nassert topk(2, ['Alice', 'Bob', 'Charlie', 'Dan'], key=len) == ('Charlie', 'Alice')\nassert topk(2, [1, 100, 10, 1000]) == (1000, 100)\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：toolz-008】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom toolz import merge_with\nassert merge_with(sum, [{1: 1, 2: 2}, {1: 10, 3: 30}]) == {1: 11, 2: 2, 3: 30}\nassert merge_with(sum, {1: 1}) == {1: 1}\nassert merge_with(max, {'a': 1}, {'a': 5}) == {'a': 5}\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：inflection-001】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom inflection import parameterize\nassert parameterize('Donald E. Knuth') == 'donald-e-knuth'\nassert parameterize('  Hello, World!  ') == 'hello-world'\nassert parameterize('Donald E. Knuth', '_') == 'donald_e_knuth'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：inflection-002】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom inflection import underscore\nassert underscore('Area51Controller') == 'area51_controller'\nassert underscore('Html5Parser') == 'html5_parser'\nassert underscore('DeviceType') == 'device_type'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：tester】",
+        "【任务：inflection-003】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nfrom inflection import pluralize\nassert pluralize('Sheep') == 'Sheep'\nassert pluralize('Information') == 'Information'\nassert pluralize('post') == 'posts'\nprint('ok')\nEOF"
+          }
+        },
+        "测试通过：issue 里描述的情况都符合预期。"
+      ]
     }
   ]
 }

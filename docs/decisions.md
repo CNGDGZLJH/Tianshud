@@ -48,7 +48,7 @@
 - **状态**：Agent 发模型调用时，不在 THINKING 的先经 `lifecycle.Transit` 转到 THINKING（READY→THINKING、ACTING→THINKING），回复后保持 THINKING，接下来由工具调用或退出改变状态。
 - **上下文接口的最小实现**：SDK 的 `ctx.append` 要用 `POST /v1/ctx/segments` 和 `POST /v1/agents/{id}/ctx`，M1 离不开，所以一起接上（只放内存）。新建段的请求体 `{"role", "content", "kind"}`，`kind` 取 `system`、`shared`、`task`、`history`、`tool`、`summary`，不写时 `role` 为 `system` 的算 `system`，其余算 `history`；返回 `{"id", "tokens"}`。视图操作现在只支持 `{"op": "map", "refs": [...]}`，返回 `{"version", "refs"}`，`unmap`、`compress` 返回 501。`GET /v1/ctx/segments/{id}` 只能读自己视图里有的段，否则 403（6.7 节）。三个接口都只能由 Agent 自己调用。
 - **`TIANSHU_AGENT_ID`**：3.4 节说 Agent 的环境变量里有自己的 ID，`lifecycle` 原来没有设置，SDK 的 `rt.self()` 会失败；`Spawn` 和 `Restart` 起进程时补上（`TIANSHU_SOCK` 从 tianshud 的环境继承）。
-- **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现。
+- **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现（见 2026-12-03）。
 
 ## 2026-11-29 3090 上的 vLLM（安南）
 
@@ -70,6 +70,45 @@
 - **工具调用的回复格式**：已和模型网关（MR !15）对齐，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用。
 - **SDK 的通信接口**：照第 7 章的名字加在 `Agent` 上：`send`、`recv`（超时返回 `None`）、`publish`、`subscribe`、`board(key)` 的 `get`/`cas`（冲突抛 `BoardConflictError`，带当前版本）；`wait` 加 `timeout_s`。
 - **run.py 的输出**：列名照 `bench/collect.py` 的 `COLUMNS`，末尾加 `task`、`n_agents` 两列（collect 会把多的列放到最后）；`cost_cny`、`p95_latency_ms` 先留空，等网关记账和事件流接上。
+
+## 2026-12-03 上下文管理器第 1 到 4 步（安南）
+
+规划书 6.3、6.5、6.9 节没写到、这次自己定的（分支 `an/ctxmgr`）：
+
+- **正文和段分两层**：定义 6.1 说“段的 ID 是内容的 SHA-256”。照字面做，同一段话被 Agent A 当私有历史写入后，Agent B 再写同样的话拿到的是 A 的段（属主 A），以共享段身份写入也拿到 A 的历史段，属主和 Kind 会串（!19 审查时发现：两个 Agent 的工具输出一样时，后来的那个映射会 403）。现在**正文**按内容的 SHA-256 去重，存在 `blobs/<哈希>`；**段 ID** 是 Kind、角色、属主、Taint 和正文哈希合起来的 SHA-256。共享段（system、shared）没有属主，内容相同就是同一个段；私有段各是各的，正文仍只存一份。验收标准“五个 Agent 共用同一份仓库说明时 `blobs/` 里只有一份”不受影响。
+- **存储位置**：数据目录下单独的 `ctx/`：`ctx/ctx.db`（SQLite，表 `segments`、`view_versions`）和 `ctx/blobs/`。不和 `tianshu.db` 共表，各管各的结构。
+- **引用计数**：数的是当前视图里的每次出现，加上活着的存根对完整段的引用；重启时按恢复出的当前视图重新数，库里记的只作参考。旧版本视图不占引用（检查点要钉住某个版本时再加）。
+- **回收**：引用计数为 0 且超过宽限期（默认 10 分钟）的段由后台每分钟回收一次；宽限期保住“刚建好、还没映射、正要随消息发出去”的段。正文没有别的段用时才删文件。Agent 退出时释放视图（`ctxmgr.Release`）还没接到生命周期上，要刘金河那边给一个退出回调。
+- **视图版本**：每次修改（map、unmap、追加、派生、改预算、回滚）存一个新版本进 `view_versions`，旧版本不删；`Rollback(agent, 版本)` 把旧版本的内容作为新版本恢复。释放的视图留一个空的新版本，同名 Agent 再用时版本号接着往下编。
+- **排序**：System、Shared、Task 段按段的创建先后（所有 Agent 一致，前缀才相同）；History、ToolOut、Summary 三种**合成一组**，按在视图里的先后（保持对话顺序，同一句话说两次也在各自的位置上）。原来全部按创建先后，重复的历史会被排到第一次出现的位置；代码 6.1 字面上按 Kind 分组，工具结果会被排到全部历史之后、和调用它的回复分开，摘要会排到最新的历史后面（`an/ctx-compress` 改）。
+- **map 去重**：System、Shared、Task 段在视图里已经有了就不重复映射（同一份 issue 被转发几次只占一份）；历史和工具结果照样追加。
+- **派生继承**：`POST /v1/agents` 带 `parent` 时默认按引用继承父视图（`inherit_ctx` 为 false 时不继承），子视图 = 父视图的引用 + 子 Agent 已经写的段。
+- **消息和段互转**：`role=system` 存成没有属主的 System 段，`role=tool` 存成带 Taint 的 ToolOut 段，其余是私有 History 段（`ctxmgr.FromMessages`、`Import`）。每个角色不同的说明不要用 system 角色写，要用 shared 或 task 段（6.4 节的注意）。System、Shared 段里出现时间戳、UUID 时记一条警告日志。
+- **换出**：工具结果超过 2000 token 时，完整输出另存一段，返回给 Agent 的句柄是存根：一行说明（大小、行数、完整段 ID、怎么用 `ctx_read`）加开头 5 行、末尾 15 行（pytest、编译器的汇总在最后），每行最多 200 字符。工具结果段一律带 Taint，归调用方所有。
+- **ctx_read**：内置工具，不经沙箱，所有角色都能用，参数 `{"id", "start", "end"}`（行号从 1 开始，`end` 为 0 读到尾）。只能读调用方视图里的段或视图里存根换出的完整段，否则 403；一次最多约 1500 token、每行最多 1000 字符，没读完时结尾写明下次从哪行开始。读到的内容像普通工具结果一样存成段、返回句柄。`GET /v1/ctx/segments/{id}` 的读权限也按这个规则。
+
+## 2026-12-03 压缩：算法 6.1（安南）
+
+规划书 6.5 节、6.9 节第 5 步没写到、这次自己定的（分支 `an/ctx-compress`）：
+
+- **什么时候压**：每次模型调用拼 prompt 之前，视图超预算就压（压到预算的 70% 以下）；Agent 也可以主动 `{"op": "compress"}`，或者 `{"op": "budget", "budget": N}` 改预算后马上压。预算默认取配置的 `context.budget`（0 不限）。一次压缩只产生一个新版本，旧版本保留，发 `ctx.compressed` 事件（`before`、`after`、`steps`、`version`）。
+- **换出**：从最旧的工具结果开始换成存根（存根指向原来的段，`ctx_read` 仍能读），200 token 以下的不换（存根本身就有几十 token），最新的够了就不动。
+- **丢弃**：我们没有单独的“思考段”。Qwen3 等模型的回复带 `<think>…</think>`，最后一条回复之前的回复去掉思考块，换成新的历史段（V4 的规则：工具调用链结束后丢弃思考）。
+- **摘要**：取最旧的、合计覆盖一半历史 token 的历史类段（历史、工具结果、摘要），少于 2 段不摘要；用 6.9 节的提示词经模型网关请求（`max_tokens` 600），用量记进 Agent 的 ACB。摘要段 Kind 是 Summary，所有者是这个 Agent，角色 user，正文以「【之前工作的摘要】」开头，放在被替换的第一段的位置。摘要调模型期间不持锁；这期间视图变了就放弃这次摘要。摘要失败（后端出错、返回空）不中断模型调用，记一条警告，退到重置。
+- **重置**：只留系统提示、共享段、任务说明、最新的摘要；最后一条历史放得下也留着（不然 Agent 刚说的那句话没了）。
+- **默认只开换出和丢弃**：按 6.9 节的退路，摘要默认关，`context.compress: full` 才开。模拟服务的剧本按视图里 assistant 消息条数挑回复，摘要请求会打乱它，所以用模拟服务跑场景时别开摘要。
+- **E2 消融的开关**（`configs/*.yaml` 的 `context` 一节）：`layout: naive` 按框架默认顺序拼 prompt（关掉稳定前缀）；`swap_out: false` 关掉换出；`compress: off`、`swap-drop`、`full`。
+
+## 2026-12-03 网关的缓存亲和与 KV 准入（安南）
+
+规划书 6.6 节、4.6 节第 3 条，第 3 周的两项 P1。书上没写细、这次自己定的：
+
+- **前缀指纹按拼好的消息算**：取发给后端的前 3 条消息（角色加正文）的 SHA-256 前 16 位，不用视图里段 ID 的顺序。后端的前缀缓存认的是实际发出去的前缀，这样和上下文管理器怎么排序无关；稳定前缀布局下前 3 条是系统提示、共享段、任务，同一组 Agent 的指纹相同。`Request.Prefix` 只做记录。
+- **出队怎么亲和**：每个后端记最近放行的 8 个指纹（vLLM 的前缀缓存按 LRU 淘汰，太久的多半已被挤掉）。和队头优先级相差小于 `affinity_window` 的请求里，先发指纹最近被服务过的；`affinity_window: 1` 表示只在同优先级里亲和，`0` 关闭（E2 消融用）。亲和挑的请求放不下（令牌桶、KV 准入）就退回队头；一个队头最多被越过 4 次，之后不再越过它。
+- **实例**：配置里 `group` 相同的后端当作同一模型的几个实例，请求发到最近服务过它指纹的实例，没有就发到排队加推理最少的；现在只有一台 3090，`group` 先不配，留给 E2、E8 多实例时用。
+- **KV 准入**：`kv_capacity_tokens` 配了才检查，在推理的请求预估 token 加上新请求不超过容量的 `kv_ratio`（默认 0.9）；后端空闲时一律放行，比容量还大的请求不会永远等。vLLM 的容量随 `--gpu-memory-utilization` 变，开发配置里写的是 0.6 时的 48,752。和刘金河五维资源向量里的 `kv` 维的对接（准入在调度器还是网关算）还要三人定，现在只在网关里做。
+- **记录**：`llm.call` 事件多了 `prefix`（指纹）、`warm`（指纹在最近服务过的里面）、`jumped`（因亲和插队）三项；`Gateway.Stats()` 给每个后端的放行数、热的次数、插队次数，E2 的「加缓存亲和」一档用它们解释命中率的变化。
+- 原来留的空接口 `gateway.Affinity` 没有调用方，删掉，换成上面的实现。
 
 ## 待定
 

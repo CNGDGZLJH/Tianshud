@@ -52,20 +52,50 @@ ROLE_PROMPTS = {
 # 允许每个角色用的工具（实际能不能用由 tianshud 按 policies/<角色>.yaml 判定）
 ROLE_TOOLS = {
     "planner": ["list_dir", "grep", "read_file"],
-    "coder": ["read_file", "bash"],
-    "tester": ["bash", "read_file"],
-    "reviewer": ["read_file"],
+    "coder": ["read_file", "bash", "ctx_read"],
+    "tester": ["bash", "read_file", "ctx_read"],
+    "reviewer": ["read_file", "ctx_read"],
 }
 
 MAX_STEPS = 20  # 一次思考里最多调用几次模型，防止剧本或模型出错时死循环
 MAX_ROUNDS = 3  # Reviewer 最多打回几次，超过就放弃
 IDLE_S = 900  # 子 Agent 这么久收不到消息就自己退出，不留孤儿进程
 DONE = "收工"
+GIVE_UP = "放弃"  # 任务做不下去了：Reviewer 打回太多次，或者某个角色调接口出错
 
 
 def task_tag(task_id: str) -> str:
     """任务标记，写进消息正文；模拟服务的剧本靠它区分任务。"""
     return f"【任务：{task_id}】"
+
+
+def bytes_key(agent_id: str) -> str:
+    """黑板上放这个 Agent 发出的消息字节数的键，run.py 汇总成 msg_bytes（实验 E5，和场景二一样）。"""
+    return f"swe-bytes-{agent_id}"
+
+
+_sent_bytes = 0
+
+
+def send(me: tianshu.Agent, to: str, text: str, refs: list[str] | None = None, kind: str = "request"):
+    """发一条交接消息，并累计「Agent 之间传递的字节数」：正文加句柄 ID 的字节数（段正文不复制，不算）。
+
+    和 B0（scenarios/b0/swe.py 的 Team.deliver）的口径对齐，只计 B0 里也计的四种交接：
+    Planner → Coder 派活、Coder → Tester 补丁、Tester → Reviewer 测试结果、Reviewer → Coder 打回。
+    通过、放弃、收工这些控制消息照旧用 me.send，不计。
+    """
+    global _sent_bytes
+    _sent_bytes += len(text.encode()) + sum(len(r.encode()) for r in refs or [])
+    return me.send(to, text, refs=refs, kind=kind)
+
+
+def exit_with(me: tianshu.Agent, result: str) -> None:
+    """把累计的字节数放上黑板，再退出。"""
+    try:
+        me.board(bytes_key(me.id)).cas(0, _sent_bytes)
+    except TianshuError as e:
+        print(f"记字节数失败：{e}", file=sys.stderr)
+    me.exit(result=result)
 
 
 def team_key(planner_id: str) -> str:
@@ -130,15 +160,23 @@ def worker(role: str, handle) -> None:
     while True:
         msg = recv_until(me)
         if msg is None:
-            me.exit(result=f"{role} 等消息超时，处理了 {handled} 条")
+            exit_with(me, f"{role} 等消息超时，处理了 {handled} 条")
             return
         if msg.kind == "notify" and msg.text.startswith(DONE):
-            me.exit(result=f"{role} 收工，处理了 {handled} 条")
+            exit_with(me, f"{role} 收工，处理了 {handled} 条")
             return
         if not team:
             team = read_team(me, planner or msg.from_)
         ctx.append("user", msg.text)
         if msg.refs:
             ctx.map(msg.refs)  # 句柄传递：段映射进我的视图，正文不复制（7.2 节）
-        handle(me, ctx, team, msg)
+        try:
+            handle(me, ctx, team, msg)
+        except DaemonNotImplementedError:
+            raise
+        except TianshuError as e:
+            # 一次接口或工具失败不让 Agent 崩溃：崩溃重启后原来那条活已经取走，大家会互等到超时
+            # （M1 联调差距清单第 4 项）。告诉 Planner 放弃这个任务，自己接着等消息。
+            tag = task_tag(team["task"])
+            me.send(team["planner"], f"{GIVE_UP}{tag}：{role} 出错（{e.status}）：{e.message}", kind="reply")
         handled += 1

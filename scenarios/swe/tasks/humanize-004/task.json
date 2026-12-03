@@ -1,0 +1,8 @@
+{
+  "id": "humanize-004",
+  "repo": "humanize",
+  "issue": "humanize.natural_list 列三项及以上的时候会丢东西：natural_list(['apple', 'banana', 'orange']) 得到 'apple and orange'，banana 不见了；四项的时候也是倒数第二项没了。只有一项、两项的时候是对的。",
+  "bug_type": "边界条件",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

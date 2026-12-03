@@ -1,0 +1,8 @@
+{
+  "id": "toolz-003",
+  "repo": "toolz",
+  "issue": "toolz.tail 对生成器用不了：tail(2, (x for x in range(5))) 抛 TypeError，说生成器不能下标。文档说它能取任意序列的最后 n 个元素，传列表是好的。",
+  "bug_type": "异常处理",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

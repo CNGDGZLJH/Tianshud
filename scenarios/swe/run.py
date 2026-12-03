@@ -5,7 +5,8 @@
   2. 向 tianshud 提交任务（POST /v1/tasks），由 Planner 程序接手，Planner 再派生另外三个角色；
   3. 等任务结束（GET /v1/tasks/{id}），超时就把这棵 Agent 树 kill 掉；
   4. 在库外跑隐藏测试判定成败（Agent 看不到隐藏测试），汇总这棵 Agent 树的用量；
-  5. 输出一行 CSV，列名照 bench/collect.py 的 COLUMNS，末尾加 task、n_agents 两列。
+  5. 输出一行 CSV，列名照 bench/collect.py 的 COLUMNS，末尾加 task、n_agents、msg_bytes 三列。
+     msg_bytes 是 Agent 之间交接消息正文加句柄 ID 的字节数，口径和 B0 的 scenarios/b0/swe.py 一样，实验 E5 用。
 
 用法：python3 scenarios/swe/run.py --task humanize-001 [--sock PATH] [--header] [--keep]
 tianshud 要配好模拟模型服务，剧本用 tools/scripts/swe_*.json：
@@ -37,9 +38,25 @@ from validate import git_env, run_hidden_test  # noqa: E402
 
 import tianshu  # noqa: E402
 
-EXTRA = ["task", "n_agents"]
+EXTRA = ["task", "n_agents", "msg_bytes"]
 POLL_S = 0.1
 GIT = ["git", "-c", "user.name=tianshu", "-c", "user.email=tianshu@localhost", "-c", "commit.gpgsign=false"]
+
+
+def bytes_key(agent_id: str) -> str:
+    """黑板上放 Agent 发出字节数的键，和 agents/common.py 的 bytes_key 相同（测试里比对）。"""
+    return f"swe-bytes-{agent_id}"
+
+
+def msg_bytes(client: tianshu.Client, agents: list[dict]) -> int:
+    """Agent 之间交接消息的字节数（正文加句柄 ID），实验 E5 和 B0 的 msg_bytes 比。"""
+    total = 0
+    for a in agents:
+        try:
+            total += int(client.request("GET", f"/v1/board/{bytes_key(a['id'])}").get("value") or 0)
+        except tianshu.TianshuError:
+            pass  # 没跑到退出的 Agent 没有记录
+    return total
 
 
 def prepare(task: dict, work: Path) -> None:
@@ -139,6 +156,7 @@ def run(args) -> dict:
             "p95_latency_ms": "",  # 每次调用的延迟要从网关或 /v1/events 取，还没接
             "task": task["id"],
             "n_agents": len(mine),
+            "msg_bytes": msg_bytes(client, mine),
         }
     finally:
         if not args.keep:

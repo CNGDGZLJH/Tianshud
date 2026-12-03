@@ -79,8 +79,9 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	files = append(files, audit)
 	ready = true
 	return &api.ToolService{
-		Executor: &policy.Executor{Policies: policies, Tools: map[string]policy.ToolBuilder{"read_file": policy.BuildReadFile},
-			Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs}}},
+		Executor: &policy.Executor{Policies: policies, Tools: map[string]policy.ToolBuilder{
+			"read_file": policy.BuildReadFile, "list_dir": policy.BuildListDir, "grep": policy.BuildGrep,
+		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead}}},
 		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
 	}, closeAll, nil
 }

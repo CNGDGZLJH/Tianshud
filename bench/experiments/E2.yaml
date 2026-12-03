@@ -8,3 +8,10 @@ metrics: [tokens_prompt, tokens_cached, cost_cny, success]
 runner: null
 grid: {}
 seeds: [1, 2, 3, 4, 5]
+# 接上场景以后的写法（格式见 bench/run.py 开头的说明），例如：
+# runner:
+#   cmd: [python3, scenarios/swe/run.py, --task, "{task}", --exp, "{exp}", --config, "{config}",
+#         --seed, "{seed}", --run, "{run}", --header]
+#   timeout_s: 1800
+# grid: {B0: {}, share: {}, stable: {}, swap: {}, affinity: {}}
+# tasks: [humanize-001, humanize-002, toolz-001, toolz-002, toolz-003]

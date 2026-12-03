@@ -1,0 +1,8 @@
+{
+  "id": "humanize-007",
+  "repo": "humanize",
+  "issue": "humanize.naturalday 对今天、明天、昨天以外的日期，默认显示成 '05 Mar' 这种日在前的样子，文档和以前的版本都是 'Mar 05'。显式传 format 的时候是对的。",
+  "bug_type": "默认参数",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}
