@@ -22,6 +22,18 @@ type Config struct {
 	Enforcer    string        `yaml:"enforcer"`     // noop、cgroup、sched_ext
 	Gateway     GatewayConfig `yaml:"gateway"`
 	Context     ContextConfig `yaml:"context"`
+	L3          L3Config      `yaml:"l3"`
+}
+
+// L3Config 是 microVM 沙箱和快照池（第 5 章，王浩维护）。firecracker 为空表示不开 L3。
+type L3Config struct {
+	Firecracker   string `yaml:"firecracker"`    // firecracker 二进制的绝对路径
+	Kernel        string `yaml:"kernel"`         // guest 内核 vmlinux 的绝对路径
+	RootFS        string `yaml:"rootfs"`         // make rootfs 做的只读根盘的绝对路径
+	Dir           string `yaml:"dir"`            // 金快照和各 VM 的目录，默认 data_dir/l3；启动时清空其中的 pool 子目录
+	PoolSize      int    `yaml:"pool_size"`      // 池里常备几台已恢复的 VM
+	MemMiB        int    `yaml:"mem_mib"`        // 每台 VM 的内存，默认 256
+	KeepSnapshots int    `yaml:"keep_snapshots"` // 每台 VM 保留的执行前快照个数，默认 3
 }
 
 // ContextConfig 是上下文管理器的配置（第 6 章，安南维护）。做 E2 消融实验时逐项打开。

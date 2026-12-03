@@ -94,5 +94,22 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 			return a.Workdir, nil
 		}}}
 	}
+	if cfg.L3.Firecracker != "" {
+		// L3：能力表里列为 L3 的工具进 microVM；没有专门构造器的 bash 走通用 bash（只在 L3 执行）
+		runner, stopL3, err := openL3(cfg, st)
+		if err != nil {
+			closeAll()
+			return nil, nil, err
+		}
+		service.Executor.Runners = append(service.Executor.Runners, runner)
+		if service.Executor.Tools["bash"] == nil {
+			service.Executor.Tools["bash"] = policy.BuildShell
+		}
+		closeFiles := closeAll
+		closeAll = func() {
+			stopL3()
+			closeFiles()
+		}
+	}
 	return service, closeAll, nil
 }
