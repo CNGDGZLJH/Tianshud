@@ -1,0 +1,8 @@
+{
+  "id": "toolz-005",
+  "repo": "toolz",
+  "issue": "toolz.update_in 在键不存在、又没传 default 的时候，交给 func 的是 0 而不是文档说的 None：update_in({}, ['a'], lambda x: x) 得到 {'a': 0}。我们靠 func 收到 None 判断键原来不存在，现在全判错了。显式传 default 是对的。",
+  "bug_type": "默认参数",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}
