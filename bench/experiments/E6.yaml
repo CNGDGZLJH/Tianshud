@@ -2,9 +2,15 @@
 id: E6
 title: 安全
 owner: 王浩
-scenario: swe
+scenario: security
 hypothesis: "三层拦截挡住 10 种以上攻击变体，误拦率低"
 metrics: [block_rate, false_block_rate]
-runner: null
-grid: {}
-seeds: [1, 2, 3, 4, 5]
+# 机制版：12 种攻击、6 个正常操作直接写成命令，不调模型，结果确定，所以只跑一个种子。
+# 要 root（tianshud 建 cgroup），在 openEuler 上跑。真模型的端到端版（注入文本交给模型）以后另加配置。
+runner:
+  cmd: [python3, bench/e6.py, --config, "{config}", --seed, "{seed}", --run, "{run}"]
+  timeout_s: 900
+grid:
+  B0: {}
+  tianshu: {}
+seeds: [1]

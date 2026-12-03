@@ -16,8 +16,12 @@ def draw(rows):
         [("block_rate", "攻击拦截率", c.MAIN), ("false_block_rate", "正常操作误拦率", c.GRAYS[1])]
     ):
         m = c.metric(rows, col)
+        bx = [x + (i - 0.5) * w for x in xs]
+        for x, g in zip(bx, names, strict=True):  # 柱顶写数值，0 的柱子也看得出来
+            y = m.get(g, (0, 0, 0))[0]
+            ax.annotate(f"{y:.0%}", (x, y), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=7)
         ax.bar(
-            [x + (i - 0.5) * w for x in xs],
+            bx,
             [m.get(g, (0, 0, 0))[0] for g in names],
             width=w,
             color=color,
@@ -26,9 +30,9 @@ def draw(rows):
             label=label,
         )
     ax.set_xticks(xs, names)
-    ax.set_ylim(0, 1.05)
+    ax.set_ylim(0, 1.15)
     c.percent(ax)
-    ax.legend()
+    ax.legend(loc="upper left")
     fig.tight_layout()
     return fig
 
