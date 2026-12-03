@@ -4,10 +4,58 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>天枢观测面板</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<!-- 观测面板（规划书 8.7 节，安南，第 3 周）：Agent 列表、任务 DAG、时间线、安全面板，订阅 /v1/events（SSE）实时刷新。 -->
-<h1>天枢观测面板</h1>
-<p>还没有实现。</p>
+<!-- 观测面板（规划书 8.7 节，安南）：Agent 列表、任务 DAG、时间线、安全面板，订阅 /api/events（SSE）实时刷新。
+     数据由 tools/webpanel.py 从 tianshud 转过来，用法见 web/README.md。 -->
+<header>
+  <h1>天枢观测面板</h1>
+  <span id="mode" class="badge"></span>
+  <span class="grow"></span>
+  <span id="summary" class="muted"></span>
+  <span id="conn" class="conn"><i></i><b>连接中</b></span>
+</header>
+<ul id="missing" class="missing"></ul>
+<main>
+  <section class="panel wide">
+    <h2>Agent 列表 <small>状态、优先级、资源与 token 用量</small></h2>
+    <div class="scroll">
+      <table id="agents">
+        <thead><tr>
+          <th>ID</th><th>角色</th><th>状态</th><th>优先级</th><th>任务</th><th>沙箱</th>
+          <th class="num">CPU 权重</th><th class="num">CPU 时间</th><th class="num">内存峰值</th>
+          <th class="num">输入 token</th><th class="num">命中</th><th class="num">输出 token</th>
+          <th class="num">模型调用</th><th class="num">工具调用</th><th class="num">重启</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>任务 DAG <small>颜色是任务状态，粗线是关键路径，虚线是派生关系</small></h2>
+    <div class="scroll"><svg id="dag"></svg></div>
+    <div id="dag-legend" class="legend"></div>
+  </section>
+  <section class="panel">
+    <h2>安全面板 <small>拦截记录、待审批请求</small></h2>
+    <h3>待审批</h3>
+    <div id="approvals"></div>
+    <h3>拦截记录</h3>
+    <div class="scroll short">
+      <table id="denials">
+        <thead><tr><th>时间</th><th>Agent</th><th>角色</th><th>工具</th><th>原因</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel wide">
+    <h2>时间线 <small>每个 Agent 一行；鼠标停在色块或刻度上看详情</small></h2>
+    <div id="timeline-wrap"><svg id="timeline"></svg></div>
+    <div id="tl-legend" class="legend"></div>
+  </section>
+</main>
+<div id="tip" class="tip" hidden></div>
+<script src="app.js"></script>
 </body>
 </html>
