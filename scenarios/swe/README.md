@@ -136,7 +136,7 @@ bin/tsctl -sock /tmp/ts.sock ps
 1. **`bash` 执行器**（王浩）：Coder 打补丁、取 `git diff`，Tester 跑测试都靠它，现在返回 503「所需的工具执行器未就绪」。方案见 `internal/sandbox/README.md`「M1 受限执行方案」。
 2. **工具的工作目录**（王浩、刘金河）：`read_file`、`list_dir`、`grep` 只认 tianshud 启动时用 `-tool-input` 按 Agent ID 分配的文件，场景里的 Agent 是运行时派生的，Planner 的 `grep`、`read_file` 全部 403「该输入未分配给此 Agent」。需要按 ACB 的 `workdir`（!17 已经从任务传到 ACB）在沙箱里挂成 `/work/repo`。
 3. **工具结果段授权**（刘金河，!19）：段按内容去重，Planner 先读过 `humanize/filesize.py`，Coder 再读同一个文件拿到的段属主是 Planner，`ctx.map()` 得到 403，Coder 崩溃。`internal/api/tool.go` 在 `Put` 之后补 `t.Results.Grant(id, []string{handle})` 即可，联调时已验证。
-4. **崩溃后丢活**（刘金河、安南）：总线在 `recv` 时就确认投递。Coder 处理中崩溃，supervisor 把它重启以后收不到原来那条活，4 个 Agent 互相等到 `run.py` 超时（600 秒）。场景这边（安南）要把工具失败兜住，不让一次失败变成崩溃（`coder.py` 里直接调的 `git diff` 现在没有兜底）；运行时这边可以考虑处理完再确认，或者重启时重投最后一条没处理完的消息。
+4. **崩溃后丢活**（刘金河、安南）：总线在 `recv` 时就确认投递。Coder 处理中崩溃，supervisor 把它重启以后收不到原来那条活，4 个 Agent 互相等到 `run.py` 超时（600 秒）。场景这边（安南）已经兜住：Coder、Tester、Reviewer 处理一条活时接口或工具出错，不再崩溃，改成给 Planner 报「放弃」，Planner 收工，真 tianshud 上 1.2 秒就结束（`test_tool_error_gives_up_without_crash`）。运行时这边（刘金河）还可以考虑处理完再确认，或者重启时重投最后一条没处理完的消息，Agent 真崩溃时也不丢活。
 5. **工具非零退出没有句柄**（王浩）：工具退出码不为 0 时返回 500、不存段。Tester 的测试没过时拿不到日志句柄，没法把失败日志交给 Reviewer。建议非零退出也存成段，返回 `exit_code` 和 `handle`。
 6. **Agent 进程的输出没有接出来**（刘金河）：Agent 的标准输出、标准错误丢掉了，崩溃时只能看状态转移猜原因。建议写到 `data_dir/agents/<id>.log`，联调时临时这样做过。
 7. 小问题（刘金河）：子 Agent 的 POLICY 列是空的；`tsctl ps` 按字符串排序（`a-10` 排在 `a-2` 前面）；正常退出的 Agent 的 CPU_USEC、MEM_PEAK 是 0。

@@ -99,6 +99,18 @@ def test_reject_and_redo(daemon, tmp_path):
     assert json.loads(planner_log.strip().splitlines()[-1])["result"].startswith("通过")
 
 
+def test_tool_error_gives_up_without_crash(daemon, tmp_path):
+    """Coder 取补丁时 bash 返回 503：Coder 不崩溃，报「放弃」给 Planner，大家很快收工，不会互等到超时。"""
+    sock, st, d = daemon
+    st.fail_tool = lambda name, args: (503, "所需的工具执行器未就绪") if args.get("cmd") == "git diff" else None
+    row = run_task(sock, "humanize-001", tmp_path)
+    assert float(row["makespan_s"]) < 30
+    roles = {a["role"]: a for a in st.agents.values()}
+    assert all(a["exit_reason"] == "done" for a in roles.values()), {r: a["exit_reason"] for r, a in roles.items()}
+    planner_log = (d / "logs" / f"{roles['planner']['id']}-planner.log").read_text(encoding="utf-8")
+    assert json.loads(planner_log.strip().splitlines()[-1])["result"].startswith("放弃")
+
+
 def test_wrong_fix_fails_hidden_test(tmp_path):
     """剧本里没有这个任务时，模型只会说「好的」：Reviewer 一直打回，最后放弃，隐藏测试判失败。"""
     sock, st, d, stop = start(rules=[])

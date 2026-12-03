@@ -61,6 +61,7 @@ MAX_STEPS = 20  # 一次思考里最多调用几次模型，防止剧本或模�
 MAX_ROUNDS = 3  # Reviewer 最多打回几次，超过就放弃
 IDLE_S = 900  # 子 Agent 这么久收不到消息就自己退出，不留孤儿进程
 DONE = "收工"
+GIVE_UP = "放弃"  # 任务做不下去了：Reviewer 打回太多次，或者某个角色调接口出错
 
 
 def task_tag(task_id: str) -> str:
@@ -140,5 +141,13 @@ def worker(role: str, handle) -> None:
         ctx.append("user", msg.text)
         if msg.refs:
             ctx.map(msg.refs)  # 句柄传递：段映射进我的视图，正文不复制（7.2 节）
-        handle(me, ctx, team, msg)
+        try:
+            handle(me, ctx, team, msg)
+        except DaemonNotImplementedError:
+            raise
+        except TianshuError as e:
+            # 一次接口或工具失败不让 Agent 崩溃：崩溃重启后原来那条活已经取走，大家会互等到超时
+            # （M1 联调差距清单第 4 项）。告诉 Planner 放弃这个任务，自己接着等消息。
+            tag = task_tag(team["task"])
+            me.send(team["planner"], f"{GIVE_UP}{tag}：{role} 出错（{e.status}）：{e.message}", kind="reply")
         handled += 1
