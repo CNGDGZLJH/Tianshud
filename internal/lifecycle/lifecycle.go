@@ -237,7 +237,9 @@ func (m *Manager) transitLocked(a *acb.ACB, to acb.State, reason string) error {
 	// 表 3.1 里 ACTING 没有 →EXITED 边（PDF 原文如此，待全组表决），
 	// 但 tsctl kill 不能因此卡死。
 	force := to == acb.Exited && (reason == "killed" || reason == "timeout")
-	if !force && (to != acb.Exited || !m.adopted[a.ID]) && !acb.CanTransit(from, to) {
+	orphan := reason == "orphan" && to == acb.Failed && from != acb.Exited
+	adoptedExit := m.adopted[a.ID] && to == acb.Exited
+	if !force && !orphan && !adoptedExit && !acb.CanTransit(from, to) {
 		return fmt.Errorf("%w: %s -> %s (%s)", ErrBadTransit, a.ID, from, to)
 	}
 	if err := m.store.AppendTransition(a.ID, from, to, reason); err != nil {
@@ -521,6 +523,23 @@ func (m *Manager) UpdateUsage(id string) {
 	_ = m.store.PutACB(a)
 }
 
+// RestoreStep 在启动下一代进程前持久化监督树选定的检查点步号。
+func (m *Manager) RestoreStep(id string, step int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.acbs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	next := *a
+	next.Step = step
+	if err := m.store.PutACB(&next); err != nil {
+		return err
+	}
+	a.Step = step
+	return nil
+}
+
 // AddLLMUsage 把一次模型调用的用量累加进 ACB.Usage 并落盘（模型网关记账，4.6 节）。
 func (m *Manager) AddLLMUsage(id string, prompt, cached, output int64) error {
 	m.mu.Lock()
@@ -588,10 +607,8 @@ func (m *Manager) Recover() error {
 			delete(m.adopted, a.ID)
 			continue
 		}
-		if a.State != acb.Failed {
-			// 进程没了：按 3.6 判 FAILED。不自动触发 OnFailed，
-			// 避免重启风暴；由 tsctl/人工决定。
-			_ = m.transitLocked(a, acb.Failed, "orphan")
+		if err := m.transitLocked(a, acb.Failed, "orphan"); err != nil {
+			return err
 		}
 	}
 	return nil

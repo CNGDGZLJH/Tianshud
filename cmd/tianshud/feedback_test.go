@@ -26,7 +26,7 @@ func (r *recordEnforcer) Name() string        { return "record" }
 
 func TestPickAgents(t *testing.T) {
 	agents := []*acb.ACB{
-		{ID: "a-1", State: acb.Thinking, Priority: 50},
+		{ID: "a-1", State: acb.Ready, Priority: 50},
 		{ID: "a-2", State: acb.Waiting, Priority: 10},
 		{ID: "a-3", State: acb.Suspended, Priority: 90},
 		{ID: "a-4", State: acb.Suspended, Priority: 30},
@@ -56,7 +56,7 @@ func writePressure(t *testing.T, avg10 string) string {
 func TestFeedbackDemoteAndSuspend(t *testing.T) {
 	agents := []*acb.ACB{
 		{ID: "a-1", State: acb.Waiting, Priority: 10, CgroupPath: "/cg/a-1"},
-		{ID: "a-2", State: acb.Thinking, Priority: 5, CgroupPath: "/cg/a-2"},
+		{ID: "a-2", State: acb.Ready, Priority: 5, CgroupPath: "/cg/a-2"},
 	}
 	var suspended []string
 	rec := &recordEnforcer{}
@@ -93,12 +93,17 @@ func TestFeedbackResumeOnRecover(t *testing.T) {
 		resume:       func(id string) error { resumed = append(resumed, id); return nil },
 		enforcer:     &recordEnforcer{},
 		gate:         gate,
+		frozen:       map[string]bool{"a-2": true},
 		pressurePath: writePressure(t, "1.0"), // <5 → 正常档
 	}
 	f.step()
 	// 最高优先级 a-2 先恢复
 	if len(resumed) != 1 || resumed[0] != "a-2" {
 		t.Fatalf("应恢复 a-2，实际 %v", resumed)
+	}
+	f.step()
+	if len(resumed) != 1 {
+		t.Fatal("意外恢复手动挂起的 Agent")
 	}
 }
 
@@ -112,5 +117,17 @@ func TestFeedbackNoPressureFile(t *testing.T) {
 	f.step() // 读不到压力应直接返回，不触发动作
 	if called {
 		t.Fatal("无压力文件时不应执行动作")
+	}
+}
+
+func TestWakeRestoresQuotaWeight(t *testing.T) {
+	a := &acb.ACB{ID: "a-1", CgroupPath: "/cg/a-1", State: acb.Waiting, Quota: acb.Quota{CPUWeight: 731}}
+	got := 0
+	f := feedback{list: func() []*acb.ACB { return []*acb.ACB{a} }, gate: sched.NewPressureGate(), enforcer: &recordEnforcer{}, pressurePath: writePressure(t, "20"), restoreWeight: func(_ string, w int) error { got = w; return nil }}
+	f.step()
+	a.State = acb.Ready
+	f.step()
+	if got != 731 {
+		t.Fatalf("权重=%d", got)
 	}
 }

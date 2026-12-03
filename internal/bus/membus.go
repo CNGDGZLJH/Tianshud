@@ -5,11 +5,12 @@ package bus
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
-	"sync/atomic"
 )
 
 // ErrNotFound 表示黑板键不存在。
@@ -25,12 +26,12 @@ type Log interface {
 
 // MemBus 是并发安全的进程内总线。
 type MemBus struct {
-	mu    sync.Mutex
-	boxes map[string]chan Message
-	subs  map[string]map[string]bool
-	board map[string]Entry
-	seq   atomic.Int64
-	log   Log
+	mu     sync.Mutex
+	boxes  map[string]chan Message
+	subs   map[string]map[string]bool
+	board  map[string]Entry
+	sendMu sync.Mutex
+	log    Log
 
 	beginWait func(string) func()
 	onWait    func(agent string) // 进入阻塞前调用（lifecycle 注入：THINKING→WAITING）
@@ -91,10 +92,6 @@ func (b *MemBus) mailbox(agent string) chan Message {
 	return box
 }
 
-func (b *MemBus) nextID() string {
-	return fmt.Sprintf("m-%d", b.seq.Add(1))
-}
-
 // Send 点对点发消息；对方信箱满时返回 ErrBusy（背压，7.3）。
 func (b *MemBus) Send(ctx context.Context, m Message) error {
 	if err := ctx.Err(); err != nil {
@@ -103,21 +100,23 @@ func (b *MemBus) Send(ctx context.Context, m Message) error {
 	if m.To == "" {
 		return errors.New("bus: 点对点消息缺少 to")
 	}
-	if m.ID == "" {
-		m.ID = b.nextID()
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	box := b.mailbox(m.To)
+	if len(box) == cap(box) {
+		return ErrBusy
 	}
+	if m.ID == "" {
+		m.ID = rand.Text()
+	}
+	m.Refs = slices.Clone(m.Refs)
 	if b.log != nil {
 		if err := b.log.Append(m); err != nil {
 			return fmt.Errorf("bus: 持久化: %w", err)
 		}
 	}
-	box := b.mailbox(m.To)
-	select {
-	case box <- m:
-		return nil
-	default:
-		return ErrBusy
-	}
+	box <- m
+	return nil
 }
 
 // Recv 阻塞直到有消息或 ctx 取消。真正进入阻塞前调 onWait，唤醒后调 onWake。
@@ -172,14 +171,6 @@ func (b *MemBus) Publish(ctx context.Context, m Message) error {
 	if m.Topic == "" {
 		return errors.New("bus: 发布消息缺少 topic")
 	}
-	if m.ID == "" {
-		m.ID = b.nextID()
-	}
-	if b.log != nil {
-		if err := b.log.Append(m); err != nil {
-			return fmt.Errorf("bus: 持久化: %w", err)
-		}
-	}
 	b.mu.Lock()
 	subs := make([]string, 0, len(b.subs[m.Topic]))
 	for a := range b.subs[m.Topic] {
@@ -187,10 +178,11 @@ func (b *MemBus) Publish(ctx context.Context, m Message) error {
 	}
 	b.mu.Unlock()
 	for _, a := range subs {
-		box := b.mailbox(a)
-		select {
-		case box <- m:
-		default:
+		delivery := m
+		delivery.To = a
+		delivery.ID = "" // 每个订阅信箱独立确认投递
+		if err := b.Send(ctx, delivery); err != nil && !errors.Is(err, ErrBusy) {
+			return err
 		}
 	}
 	return nil
@@ -215,6 +207,7 @@ func (b *MemBus) BoardGet(key string) (Entry, error) {
 	if !ok {
 		return Entry{}, ErrNotFound
 	}
+	e.Value = slices.Clone(e.Value)
 	return e, nil
 }
 
@@ -228,7 +221,7 @@ func (b *MemBus) BoardCAS(key string, version int64, value json.RawMessage) (int
 		return cur.Version, ErrVersion
 	}
 	nv := version + 1
-	b.board[key] = Entry{Value: value, Version: nv}
+	b.board[key] = Entry{Value: slices.Clone(value), Version: nv}
 	return nv, nil
 }
 

@@ -9,8 +9,47 @@ import (
 	"net/http"
 	"time"
 
+	"strings"
 	"tianshu/internal/bus"
+	"tianshu/internal/ctxmgr"
 )
+
+// 运维客户端可管理纯文本信箱；Agent 请求须绑定到自己的 cgroup。
+func (s *Server) busIdentity(w http.ResponseWriter, r *http.Request, id string) bool {
+	p, ok := r.Context().Value(peerKey{}).(peer)
+	if ok && p.uid == 0 && r.Header.Get("X-Agent-Id") == "" && !strings.Contains(p.group, "/tianshu/") {
+		return true
+	}
+	if s.ST == nil {
+		writeErr(w, http.StatusForbidden, "缺少身份记录")
+		return false
+	}
+	if a, status, reason := s.callerAgent(r, id); a == nil {
+		writeErr(w, status, reason)
+		return false
+	}
+	return true
+}
+func (s *Server) canSend(w http.ResponseWriter, r *http.Request, m bus.Message) bool {
+	if !s.busIdentity(w, r, m.From) {
+		return false
+	}
+	if len(m.Refs) == 0 {
+		return true
+	}
+	if s.LLM == nil || s.LLM.Ctx == nil {
+		notImplemented(w, r)
+		return false
+	}
+	for _, id := range m.Refs {
+		seg, ok := s.LLM.Ctx.Get(id)
+		if !ok || !s.LLM.Ctx.InView(m.From, id) || seg.Kind == ctxmgr.History {
+			writeErr(w, http.StatusForbidden, "发送者不能共享该上下文段")
+			return false
+		}
+	}
+	return true
+}
 
 // busSend 点对点发消息（POST /v1/bus/send）。对方信箱满 → 429（背压）。
 func (s *Server) busSend(w http.ResponseWriter, r *http.Request) {
@@ -21,6 +60,9 @@ func (s *Server) busSend(w http.ResponseWriter, r *http.Request) {
 	var m bus.Message
 	if err := decode(w, r, &m); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.canSend(w, r, m) {
 		return
 	}
 	if err := s.Bus.Send(r.Context(), m); err != nil {
@@ -45,6 +87,9 @@ func (s *Server) busPublish(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.canSend(w, r, m) {
+		return
+	}
 	if err := s.Bus.Publish(r.Context(), m); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -64,6 +109,9 @@ func (s *Server) busRecv(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "recv 需要 agent 参数")
 		return
 	}
+	if !s.busIdentity(w, r, agent) {
+		return
+	}
 	timeout := 30 * time.Second
 	if ts := r.URL.Query().Get("timeout_s"); ts != "" {
 		d, err := time.ParseDuration(ts + "s")
@@ -79,6 +127,9 @@ func (s *Server) busRecv(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusRequestTimeout, "等待消息超时或取消")
 		return
+	}
+	if len(m.Refs) > 0 && s.LLM != nil && s.LLM.Ctx != nil {
+		s.LLM.Ctx.Grant(agent, m.Refs)
 	}
 	writeJSON(w, http.StatusOK, m)
 }
@@ -99,6 +150,9 @@ func (s *Server) busSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Agent == "" || req.Topic == "" {
 		writeErr(w, http.StatusBadRequest, "subscribe 需要 agent 与 topic")
+		return
+	}
+	if !s.busIdentity(w, r, req.Agent) {
 		return
 	}
 	if err := s.Bus.Subscribe(req.Agent, req.Topic); err != nil {

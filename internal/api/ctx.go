@@ -66,6 +66,7 @@ func (s *Server) createSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	seg := s.LLM.Ctx.Put(kind, req.Role, owner, req.Content)
 	got, _ := s.LLM.Ctx.Get(seg)
+	s.LLM.Ctx.Grant(id, []string{seg})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": seg, "tokens": got.Tokens})
 }
 
@@ -112,6 +113,16 @@ func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch req.Op {
 	case "map":
+		for _, ref := range req.Refs {
+			if _, ok := s.LLM.Ctx.Get(ref); !ok {
+				writeErr(w, http.StatusNotFound, "未知上下文句柄")
+				return
+			}
+			if !s.LLM.Ctx.MayMap(id, ref) {
+				writeErr(w, http.StatusForbidden, "未获授权的上下文段")
+				return
+			}
+		}
 		v, err = s.LLM.Ctx.Map(id, req.Refs...)
 		if err == nil {
 			// 映射进来的段（工具结果、别人发来的句柄）可能让视图超预算：马上压，视图任何时候都不超预算（第 6 章验收标准）
