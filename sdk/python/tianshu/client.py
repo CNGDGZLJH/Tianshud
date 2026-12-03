@@ -236,6 +236,14 @@ class Context:
         """把段从自己的视图里去掉（op=unmap）；段没人引用以后由 tianshud 回收。"""
         self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "unmap", "refs": refs})
 
+    def set_budget(self, budget: int) -> dict:
+        """设视图的 token 预算（0 表示不限），超了 tianshud 马上按算法 6.1 压缩；返回压缩后的版本、预算和 token 数。"""
+        return self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "budget", "budget": budget})
+
+    def compress(self) -> dict:
+        """视图超预算时按算法 6.1 压缩（换出、丢弃思考，配置允许时再摘要，最后重置）；没超什么也不做。"""
+        return self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "compress"})
+
     def view(self) -> dict:
         """查看自己的视图（GET /v1/agents/{id}/ctx）：版本、预算、token 数，段按拼 prompt 的顺序带引用计数。"""
         return self.agent.client.request("GET", f"/v1/agents/{self.agent.id}/ctx")
