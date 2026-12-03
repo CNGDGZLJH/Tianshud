@@ -12,6 +12,9 @@ import (
 )
 
 func TestM1RoleWorkspace(t *testing.T) {
+	if os.Getenv("TIANSHU_TEST_BWRAP") != "1" {
+		t.Skip("设置 TIANSHU_TEST_BWRAP=1 以实际运行 bubblewrap")
+	}
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("需要 bwrap")
 	}
