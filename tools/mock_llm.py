@@ -15,6 +15,8 @@
      几个任务并发跑，回复都是确定的。场景一每个角色一个这样的文件（tools/scripts/swe_*.json）。
   回复是字符串时原样给；是对象时（例如 {"tool": "read_file", "args": {...}}）转成 JSON 字符串给，
   网关把这种回复解析成工具调用。
+  故障注入（规划书 5.4.2 节，tsctl chaos llm）：POST /chaos {"error_rate": 0.3} 以后，
+  30% 的 /chat/completions 请求直接返回 503；error_rate 设 0 恢复。启动时也可以用 --error-rate。
   没有规则命中、最后一条消息里有「【输出：N】」时，回复 N 个 token 的填充文字（场景三的合成负载
   用它控制输出长度，见 scenarios/synth/）。
 
@@ -25,6 +27,7 @@ import argparse
 import collections
 import hashlib
 import json
+import random
 import re
 import threading
 import time
@@ -98,8 +101,33 @@ class Handler(BaseHTTPRequestHandler):
     cache = PrefixCache()
     turn = 0
     turn_lock = threading.Lock()
+    error_rate = 0.0  # 故障注入：按这个比例返回 503
+    rng = random.Random()
+
+    def reply_json(self, code, obj):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def chaos(self):
+        try:
+            rate = float(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["error_rate"])
+        except (KeyError, TypeError, ValueError) as e:
+            self.reply_json(400, {"error": f'需要 {{"error_rate": 0 到 1}}：{e}'})
+            return
+        if not 0 <= rate <= 1:
+            self.reply_json(400, {"error": "error_rate 要在 0 到 1 之间"})
+            return
+        Handler.error_rate = rate
+        self.reply_json(200, {"error_rate": rate})
 
     def do_POST(self):  # noqa: N802（http.server 规定的方法名）
+        if self.path.rstrip("/") == "/chaos":
+            self.chaos()
+            return
         if not self.path.rstrip("/").endswith("/chat/completions"):
             self.send_error(404, "只支持 /v1/chat/completions")
             return
@@ -108,6 +136,9 @@ class Handler(BaseHTTPRequestHandler):
             prompt = "".join(m.get("content") or "" for m in body["messages"])
         except (KeyError, TypeError, ValueError) as e:
             self.send_error(400, f"请求格式不对：{e}")
+            return
+        if Handler.error_rate and Handler.rng.random() < Handler.error_rate:
+            self.reply_json(503, {"error": {"message": "模拟服务故障注入：服务暂不可用", "type": "chaos"}})
             return
         hit, total = Handler.cache.hits(prompt)
         rule = pick_rule(Handler.rules, prompt)
@@ -151,13 +182,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host="127.0.0.1", port=8900, script=None, delay=True, rules=None, cache_blocks=0):
+def make_server(host="127.0.0.1", port=8900, script=None, delay=True, rules=None, cache_blocks=0, error_rate=0.0):
     """建一个服务（不启动），测试里用 port=0 让系统挑端口。"""
     Handler.script = script or ["好的，任务完成。"]
     Handler.rules = rules or []
     Handler.delay = delay
     Handler.cache = PrefixCache(cache_blocks)
     Handler.turn = 0
+    Handler.error_rate = error_rate
     return ThreadingHTTPServer((host, port), Handler)
 
 
@@ -168,9 +200,20 @@ def main():
     ap.add_argument("--script", action="append", default=[], help="剧本文件，可以给好几次（写法见文件开头）")
     ap.add_argument("--no-delay", action="store_true", help="不模拟延迟")
     ap.add_argument("--cache-blocks", type=int, default=0, help="前缀缓存最多记多少块（每块 128 字符，LRU），0 不限")
+    ap.add_argument(
+        "--error-rate", type=float, default=0.0, help="故障注入：按这个比例返回 503（也可以运行时 POST /chaos 改）"
+    )
     a = ap.parse_args()
     script, rules = load_scripts(a.script)
-    srv = make_server(a.host, a.port, script or None, delay=not a.no_delay, rules=rules, cache_blocks=a.cache_blocks)
+    srv = make_server(
+        a.host,
+        a.port,
+        script or None,
+        delay=not a.no_delay,
+        rules=rules,
+        cache_blocks=a.cache_blocks,
+        error_rate=a.error_rate,
+    )
     print(f"mock_llm 监听 http://{a.host}:{srv.server_address[1]}/v1", flush=True)
     try:
         srv.serve_forever()

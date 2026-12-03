@@ -83,6 +83,9 @@ func usage() {
   tasks
   task-add --role R [--id ID] [--deps A,B] [--est 4] [--cpu 1]
   ctx     ID                      列出 Agent 上下文视图里的段和引用计数
+  chaos   kill|oom|hang|rmrf ID   故障注入（5.4.2 节，需要 root）；hang 加 --undo 解冻
+  chaos   llm --error-rate 0.3 [--url http://127.0.0.1:8900]   模拟服务按比例返回 503
+  chaos   daemon                  kill -9 掉 tianshud
 `)
 	os.Exit(2)
 }
@@ -122,6 +125,8 @@ func main() {
 		err = cmdTaskAdd(args[1:])
 	case "ctx":
 		err = cmdCtx(args[1:])
+	case "chaos":
+		err = cmdChaos(args[1:])
 	default:
 		usage()
 	}
