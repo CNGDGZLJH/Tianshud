@@ -71,5 +71,8 @@ scenarios/data/
 测试 `tests/test_data_run.py` 用场景一的假 tianshud 把 5 个任务从头跑到尾，并检查：数据说明只有一个段、
 Coordinator 和每个 Analyst 映射同一个句柄；视图布局和 B0 一致；各角色的模型调用次数和 B0 相同。
 
-还没做的：`msg_bytes` 这一列天枢版暂时留空（总线还不统计字节数，E5 之前从 `/v1/events` 的总线事件取）；
-没在真 tianshud 上跑过，Analyst 要用 `bash`，和场景一一样等王浩的执行器。
+`msg_bytes`（实验 E5）：每个 Agent 记下自己发出的消息正文加句柄 ID 的字节数，退出前放上黑板
+（`data-bytes-<Agent ID>`），`run.py` 汇总。口径和 B0 对齐，只计 Coordinator → Analyst 的派活和
+Analyst → Reporter 的结论；段正文不复制，所以不计。
+
+还没做的：没在真 tianshud 上跑过，Analyst 要用 `bash`，和场景一一样等王浩的执行器。

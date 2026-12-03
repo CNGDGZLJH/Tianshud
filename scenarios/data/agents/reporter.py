@@ -7,7 +7,7 @@
 
 import re
 
-from common import DONE, recv_until, report_key, think
+from common import DONE, exit_with, recv_until, report_key, send, think
 from roles import ROLE_PROMPTS, ROLE_TOOLS, task_tag
 
 import tianshu
@@ -25,7 +25,7 @@ def main() -> None:
     while not want or len(findings) < want:
         msg = recv_until(me)
         if msg is None:
-            me.exit(result=f"reporter 等结论超时，收到 {len(findings)}/{want or '?'} 份")
+            exit_with(me, f"reporter 等结论超时，收到 {len(findings)}/{want or '?'} 份")
         m = re.search(r"共 (\d+) 个子问题", msg.text)
         if m and msg.from_ == (coordinator or msg.from_):
             want, question, coordinator = int(m.group(1)), msg.refs, msg.from_
@@ -39,8 +39,8 @@ def main() -> None:
         ctx.map(findings[k].refs)
     report = think(me, ctx, ROLE_TOOLS["reporter"])
     me.board(report_key(coordinator)).cas(0, report)
-    me.send(coordinator, f"{DONE}{task_tag(tid)}", kind="reply")
-    me.exit(result=f"reporter 汇总了 {len(findings)} 份结论")
+    send(me, coordinator, f"{DONE}{task_tag(tid)}", kind="reply", count=False)
+    exit_with(me, f"reporter 汇总了 {len(findings)} 份结论")
 
 
 if __name__ == "__main__":

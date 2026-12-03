@@ -132,5 +132,16 @@ def test_wrong_answers_fail(tmp_path):
     assert row["success"] == "0"
 
 
-def test_report_key_matches_agents():
+def test_keys_match_agents():
     assert run.report_key("a-1") == agents_common.report_key("a-1")
+    assert run.bytes_key("a-1") == agents_common.bytes_key("a-1")
+
+
+def test_msg_bytes_handles_only(daemon, tmp_path):
+    """msg_bytes 只算正文和句柄：远小于数据说明的大小（B0 里每个 Analyst 都要复制一份数据说明）。"""
+    sock, st = daemon
+    row = run_task(sock, "data-001", tmp_path)
+    desc = (DATA / "datasets" / "penguins.md").read_text(encoding="utf-8")
+    n = sum(1 for a in st.agents.values() if a["role"] == "analyst")
+    assert 0 < int(row["msg_bytes"]) < len(desc.encode())
+    assert int(row["msg_bytes"]) < n * len(desc.encode()) / 10

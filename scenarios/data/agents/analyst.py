@@ -7,7 +7,7 @@
 
 import re
 
-from common import recv_until, team_key, think
+from common import exit_with, recv_until, send, team_key, think
 from roles import ROLE_PROMPTS, ROLE_TOOLS
 
 import tianshu
@@ -20,7 +20,7 @@ def main() -> None:
     ctx.append("system", ROLE_PROMPTS["analyst"])
     msg = recv_until(me)
     if msg is None:
-        me.exit(result="analyst 等派活超时")
+        exit_with(me, "analyst 等派活超时")
     if msg.refs:
         ctx.map(msg.refs)  # 数据说明：共享段，正文不复制
     ctx.append("user", msg.text)
@@ -31,8 +31,8 @@ def main() -> None:
     coordinator = me.acb().get("parent") or msg.from_
     team, _ = me.board(team_key(coordinator)).get()
     finding = ctx.append("user", f"子问题 {k}：{sub}\n{text}", kind="task")
-    me.send(team["reporter"], f"子问题 {k} 的结论", refs=[finding], kind="reply")
-    me.exit(result=f"analyst 子问题 {k} 完成")
+    send(me, team["reporter"], f"子问题 {k} 的结论", [finding], kind="reply")
+    exit_with(me, f"analyst 子问题 {k} 完成")
 
 
 if __name__ == "__main__":

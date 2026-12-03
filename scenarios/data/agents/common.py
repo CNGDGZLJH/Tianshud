@@ -37,6 +37,37 @@ def team_key(coordinator_id: str) -> str:
     return f"data-team-{coordinator_id}"
 
 
+def bytes_key(agent_id: str) -> str:
+    """黑板上放这个 Agent 发出的消息字节数的键，run.py 汇总成 msg_bytes（实验 E5）。"""
+    return f"data-bytes-{agent_id}"
+
+
+_sent_bytes = 0
+
+
+def send(
+    me: tianshu.Agent, to: str, text: str, refs: list[str] | None = None, kind: str = "request", count: bool = True
+):
+    """发消息，并累计「Agent 之间传递的字节数」：正文加句柄 ID 的字节数（段正文不复制，不算）。
+
+    和 B0 的 msg_bytes 口径对齐，只计 B0 里也计的两类消息：Coordinator → Analyst 的派活、Analyst → Reporter
+    的结论；Coordinator 和 Reporter 之间的协调消息（B0 的图里是隐式的边）传 count=False。
+    """
+    global _sent_bytes
+    if count:
+        _sent_bytes += len(text.encode()) + sum(len(r.encode()) for r in refs or [])
+    return me.send(to, text, refs=refs, kind=kind)
+
+
+def exit_with(me: tianshu.Agent, result: str) -> None:
+    """把累计的字节数放上黑板，再退出。"""
+    try:
+        me.board(bytes_key(me.id)).cas(0, _sent_bytes)
+    except TianshuError as e:
+        print(f"记字节数失败：{e}", file=sys.stderr)
+    me.exit(result=result)
+
+
 def report_key(coordinator_id: str) -> str:
     """黑板上放最终报告的键，run.py 从这里取报告判分。"""
     return f"data-report-{coordinator_id}"

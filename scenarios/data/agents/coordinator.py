@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import DONE, IDLE_S, report_key, team_key, think
+from common import DONE, IDLE_S, exit_with, report_key, send, team_key, think
 from roles import ROLE_PROMPTS, ROLE_TOOLS, parse_subquestions, sub_tag, task_tag
 
 import tianshu
@@ -35,7 +35,7 @@ def main() -> None:
     question_seg = ctx.append("user", task.prompt, kind="task")
     subs = parse_subquestions(think(me, ctx, ROLE_TOOLS["coordinator"]))
     if not subs:
-        me.exit(result=f"失败：没有拆出子问题{task_tag(tid)}")
+        exit_with(me, f"失败：没有拆出子问题{task_tag(tid)}")
 
     # 2. 派生 Reporter 和 N 个 Analyst（不继承我的视图：它们的视图从自己的系统说明开始，和 B0 布局一致）
     def spawn(role: str):
@@ -48,9 +48,9 @@ def main() -> None:
     me.board(team_key(me.id)).cas(0, team)
 
     # 3. 先告诉 Reporter 要等几份结论，再并行派活；消息里只有句柄，数据说明不复制（7.2 节）
-    me.send(reporter.id, f"共 {len(subs)} 个子问题{task_tag(tid)}", refs=[question_seg], kind="notify")
+    send(me, reporter.id, f"共 {len(subs)} 个子问题{task_tag(tid)}", [question_seg], kind="notify", count=False)
     for k, (a, sub) in enumerate(zip(analysts, subs, strict=False), 1):
-        me.send(a.id, f"{task_tag(tid)}{sub_tag(k)}\n子问题：{sub}", refs=[desc_seg])
+        send(me, a.id, f"{task_tag(tid)}{sub_tag(k)}\n子问题：{sub}", [desc_seg])
 
     # 4. 等 Reporter 交报告，回收子 Agent（类似 wait 回收子进程）
     verdict = "超时"
@@ -71,7 +71,7 @@ def main() -> None:
         except tianshu.TianshuError as e:
             print(f"等 {kid.id} 退出失败：{e}", file=sys.stderr)
     report, _ = me.board(report_key(me.id)).get()
-    me.exit(result=f"{verdict}{task_tag(tid)}：报告 {len(report or '')} 字")
+    exit_with(me, f"{verdict}{task_tag(tid)}：报告 {len(report or '')} 字")
 
 
 if __name__ == "__main__":
