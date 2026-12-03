@@ -53,6 +53,10 @@ type Backend struct {
 	Group            string  `yaml:"group"`              // 同组的后端是同一模型的几个实例，按前缀指纹选实例
 	KVCapacityTokens int64   `yaml:"kv_capacity_tokens"` // KV cache 容量（token），0 不做 KV 准入
 	KVRatio          float64 `yaml:"kv_ratio"`           // KV 占用上限，默认 0.9
+	// 出错处理（规划书 5.4 节）：429、5xx、超时按指数退避重试，用尽后熔断这个后端，熔断期间转给 fallback
+	Retries  int    `yaml:"retries"`   // 重试次数，0 取默认 3，-1 不重试
+	BreakerS int    `yaml:"breaker_s"` // 熔断秒数，0 取默认 30
+	Fallback string `yaml:"fallback"`  // 备用后端的名字，空表示不切换
 }
 
 // Load 读配置文件并填默认值。
