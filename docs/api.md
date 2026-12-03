@@ -99,3 +99,14 @@ TODO（各负责人，冻结前）：给每个接口补上请求体和响应体�
 `POST /v1/tasks` 接受 `program`（非空 argv 数组）和可选的绝对目录 `workdir`。任务程序按 argv 原样启动，调用方显式指定解释器。此本地宿主进程入口要求 root 对端。省略两字段保留按 `est` 模拟的行为。调度启动成功后任务返回 `agent_id`，Agent 的 ACB 返回 `task_id` 和 `workdir`。通过父 Agent 派生的子进程继承这两个值。
 
 空信箱阻塞时，READY 或 THINKING 的 Agent 进入 WAITING。同一 Agent 的最后一个阻塞收信结束（消息到达、超时或取消）后恢复 READY。信箱已有消息时直接投递。
+
+### GET `/v1/events`（王浩；运维订阅由安南加，观测面板用）
+
+SSE 事件流，每帧 `id: <seq>` 加 `data: <JSON>`，JSON 是 `obs.Event`：`{"seq", "time", "kind", "agent", "data"}`。现在会发的 `kind`：`llm.call`（网关，`data` 里有 `backend`、`prompt_tokens`、`cached_tokens`、`output_tokens`、`latency_ms`、`queue_ms`、出错时的 `error`）、`tool.call` 和 `policy.deny`（工具审计，`data` 里有 `role`、`tool`、`outcome`、`reason`）。状态转换还没有事件，要看就读 `GET /v1/agents/{id}/transitions`。
+
+两种订阅身份：
+
+- **Agent**：带 `X-Agent-Id`，对端进程要在这个 Agent 的 cgroup 里，只收到自己的事件。
+- **运维**：对端是 root、不在任何 Agent 的 cgroup（路径不含 `/tianshu/`）、请求不带 `X-Agent-Id`，收到全部 Agent 的事件。观测面板 `tools/webpanel.py` 用这种身份。判断方式和 !19 里总线接口的运维判断一致。
+
+订阅者处理不过来时丢事件，不阻塞发布方（Agent 缓冲 32 条，运维 256 条）。

@@ -7,8 +7,10 @@ BIN     := bin
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X tianshu/internal/version.Version=$(VERSION)
 MOCK_PORT ?= 8900
+SOCK    ?= /run/tianshu/tianshud.sock
+WEB_PORT ?= 8088
 
-.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock bench plots rootfs clean
+.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock web bench plots rootfs clean
 
 help:  ## 列出全部目标
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -67,6 +69,10 @@ run: build  ## 起模拟模型服务和 tianshud（configs/dev.yaml），Ctrl-C 
 
 mock:  ## 只起模拟模型服务
 	$(PY) tools/mock_llm.py --port $(MOCK_PORT)
+
+web:  ## 起观测面板 http://127.0.0.1:8088/（连 tianshud 要 sudo；DEMO=1 看演示数据）
+	@if [ -n "$(DEMO)" ]; then $(PY) tools/webpanel.py --demo --port $(WEB_PORT); \
+	else sudo $(PY) tools/webpanel.py --socket $(SOCK) --port $(WEB_PORT); fi
 
 bench:  ## 跑第 9 章的实验、汇总、出图：make bench，make bench EXP=E2，QUICK=1 只跑 1 个种子 2 个任务估算花费
 	@$(PY) bench/run.py $(if $(EXP),--exp $(EXP)) $(if $(QUICK),--quick) $(if $(RESUME),--resume); rc=$$?; \
