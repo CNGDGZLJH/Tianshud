@@ -81,12 +81,13 @@ func NewServerWithDeps(lc *lifecycle.Manager, sc *sched.Sched, st *store.Store, 
 			s.mux.HandleFunc(key, notImplemented)
 		}
 	}
-	// 表 2.1 之外的附加接口（冻结后“只加接口”允许）：列表 / 迁移审计 / 任务完成回填 / 订阅。
+	// 表 2.1 之外的附加接口（冻结后“只加接口”允许）：列表 / 迁移审计 / 任务完成回填 / 订阅 / 查看上下文视图。
 	s.mux.HandleFunc("GET /v1/agents", s.listAgents)
 	s.mux.HandleFunc("GET /v1/agents/{id}/transitions", s.transitionsAgent)
 	s.mux.HandleFunc("GET /v1/tasks", s.listTasks)
 	s.mux.HandleFunc("POST /v1/tasks/{id}/complete", s.completeTask)
 	s.mux.HandleFunc("POST /v1/bus/subscribe", s.busSubscribe)
+	s.mux.HandleFunc("GET /v1/agents/{id}/ctx", s.getView)
 	return s
 }
 
@@ -152,8 +153,9 @@ type createAgentReq struct {
 	Policy       string    `json:"policy,omitempty"`
 	Quota        acb.Quota `json:"quota,omitempty"`
 	SandboxLevel int       `json:"sandbox_level,omitempty"`
-	Cmd          []string  `json:"cmd"`     // tsctl / 第 1 周客户端用 cmd
-	Program      []string  `json:"program"` // 表 2.1 SpawnSpec 用 program；两者兼容
+	Cmd          []string  `json:"cmd"`                   // tsctl / 第 1 周客户端用 cmd
+	Program      []string  `json:"program"`               // 表 2.1 SpawnSpec 用 program；两者兼容
+	InheritCtx   *bool     `json:"inherit_ctx,omitempty"` // 有 parent 时默认 true：子 Agent 按引用继承父的上下文视图（6.3 节）
 }
 
 func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +183,13 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
+	}
+	if req.Parent != "" && (req.InheritCtx == nil || *req.InheritCtx) && s.LLM != nil && s.LLM.Ctx != nil {
+		// 派生就是 fork：只复制父视图的引用，不复制正文（写时复制，负责人安南）
+		if _, err := s.LLM.Ctx.ForkTo(req.Parent, a.ID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "继承上下文失败: "+err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusCreated, a)
 }

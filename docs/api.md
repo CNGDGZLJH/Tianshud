@@ -68,9 +68,21 @@
 
 - `text`：模型回复的原文。回复会存成历史段追加进调用者的视图。
 - `tool_call`：模型要求的工具调用；模型不调用工具时为 `null`。后端返回标准 OpenAI 的 `message.tool_calls` 时（3090 上的 vLLM 开了工具调用解析、DeepSeek）直接取第一个，`arguments` 解析成 `args`，这时 `text` 可能为空。**没有原生 tool_calls 时的文本约定**（模拟服务）：整个回复（去掉首尾空白，可以包在 ```` ```json ```` 代码块里）是带非空字符串字段 `"tool"` 的 JSON 对象时，视为工具调用 `{"tool": 名字, "args": {参数}}`，`args` 省略时为 `{}`；其余都是普通文本。模拟服务的剧本按这个格式写工具调用。
-- `usage`：后端返回的用量，字段名和 DeepSeek API 一致。同时累加进 ACB 的 `usage`（`prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`），并发一条 `llm.call` 事件。
+- `usage`：后端返回的用量，字段名和 DeepSeek API 一致。同时累加进 ACB 的 `usage`（`prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`），并发一条 `llm.call` 事件（数据有 `backend`、`prompt_tokens`、`cached_tokens`、`output_tokens`、`latency_ms`、`queue_ms`，以及缓存亲和的 `prefix` 前缀指纹、`warm`、`jumped`，见 decisions.md 2026-12-03）。
 
 错误：403 调用方不是这个 Agent；400 请求格式不对、视图为空或后端不存在；409 Agent 当前状态不能发模型调用（例如 SUSPENDED）；429 全局 token 上限（`gateway.max_tokens`）已用完；502 后端出错；501 tianshud 没装模型网关。
+
+### 上下文段与视图（安南）
+
+- `POST /v1/ctx/segments`：`{"role", "content", "kind"}` → `{"id", "tokens"}`。`kind` 取 `system`、`shared`、`task`、`history`、`tool`、`summary`，不写时 `role` 为 `system` 的算 `system`，其余算 `history`。`system`、`shared` 段没有属主，其余归调用方。段 ID 不是正文的哈希（见 `docs/decisions.md` 2026-12-03），不要自己算。
+- `GET /v1/ctx/segments/{id}` → `{"id", "kind", "role", "content", "tokens", "taint"}`。只能读自己视图里的段，或者视图里存根换出的完整段，否则 403。
+- `POST /v1/agents/{id}/ctx` → `{"version", "refs", "budget", "tokens"}`：
+  - `{"op": "map" | "unmap", "refs": [...]}`：`map` 时 system、shared、task 段已经在视图里就不重复映射；
+  - `{"op": "budget", "budget": N}`：改视图的 token 预算（0 不限），超了马上压缩；
+  - `{"op": "compress"}`：超预算时按算法 6.1 压缩，没超什么也不做。模型调用前 tianshud 也会自动压。压缩了会发 `ctx.compressed` 事件，`data` 是 `{"before", "after", "steps", "version"}`。
+- `GET /v1/agents/{id}/ctx`（表 2.1 之外加的）→ `{"agent", "version", "budget", "tokens", "blobs", "segments": [{"id", "kind", "role", "owner", "tokens", "refs", "taint", "full"}]}`，段按拼 prompt 的顺序，`full` 是存根指向的完整段。Agent 自己能看；不带 `X-Agent-Id` 的 root 客户端也能看（`tsctl ctx ID`）。
+- `POST /v1/agents` 带 `parent` 时默认按引用继承父 Agent 的视图，`"inherit_ctx": false` 时不继承。
+- 工具调用的回复多了 `swapped`：`{"handle", "swapped"}`。输出超过 2000 token 时 `swapped` 为 true，`handle` 是存根，完整内容用内置工具 `ctx_read` 按行读：`POST /v1/agents/{id}/tool` `{"name": "ctx_read", "args": {"id": 完整段 ID, "start": 1, "end": 50}}`。SDK 里是 `ctx.read(id, start, end)`。
 
 ## 数据结构
 

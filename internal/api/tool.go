@@ -86,6 +86,10 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		t.replyError(w, id, a.Role, "", 400, "invalid", "工具请求需要有效的名称和参数")
 		return
 	}
+	if req.Name == "ctx_read" {
+		t.ctxRead(w, id, a.Role, req.Args)
+		return
+	}
 	res, err := t.Executor.RunTool(r.Context(), id, a.Role, req.Name, req.Args)
 	switch {
 	case errors.Is(err, policy.ErrToolDenied):
@@ -102,8 +106,35 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		t.replyError(w, id, a.Role, req.Name, 500, "error", "工具执行失败")
 	default:
 		if t.record(w, id, a.Role, req.Name, "ok", "") {
-			handle := t.Results.Put(ctxmgr.ToolOut, "tool", id, string(res.Stdout))
-			writeJSON(w, http.StatusOK, map[string]string{"handle": handle})
+			// 超过 2000 token 的输出换出，句柄是存根（6.5 节）；段归调用方所有，带 Taint
+			handle, swapped := t.Results.PutToolResult(id, req.Name, string(res.Stdout))
+			writeJSON(w, http.StatusOK, map[string]any{"handle": handle, "swapped": swapped})
+		}
+	}
+}
+
+// ctxRead 是内置工具 ctx_read（6.5 节）：{"id": 段 ID, "start": 起始行, "end": 结束行} → 读到的几行存成工具结果段。
+// 不经沙箱：它只读调用方视图里有的段（或视图里存根换出的完整段），所有角色都能用。
+func (t *ToolService) ctxRead(w http.ResponseWriter, agent, role string, args map[string]any) {
+	seg, _ := args["id"].(string)
+	num := func(k string) int {
+		f, _ := args[k].(float64) // JSON 数字解出来是 float64
+		return int(f)
+	}
+	if seg == "" {
+		t.replyError(w, agent, role, "ctx_read", 400, "invalid", "ctx_read 需要参数 id")
+		return
+	}
+	text, err := t.Results.ReadLines(agent, seg, num("start"), num("end"))
+	switch {
+	case errors.Is(err, ctxmgr.ErrNoAccess):
+		t.replyError(w, agent, role, "ctx_read", 403, "denied", "这个段不在调用方的上下文视图里")
+	case err != nil:
+		t.replyError(w, agent, role, "ctx_read", 404, "invalid", "段不存在")
+	default:
+		if t.record(w, agent, role, "ctx_read", "ok", "") {
+			handle, swapped := t.Results.PutToolResult(agent, "ctx_read", text)
+			writeJSON(w, http.StatusOK, map[string]any{"handle": handle, "swapped": swapped})
 		}
 	}
 }

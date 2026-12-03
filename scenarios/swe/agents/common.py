@@ -52,9 +52,9 @@ ROLE_PROMPTS = {
 # 允许每个角色用的工具（实际能不能用由 tianshud 按 policies/<角色>.yaml 判定）
 ROLE_TOOLS = {
     "planner": ["list_dir", "grep", "read_file"],
-    "coder": ["read_file", "bash"],
-    "tester": ["bash", "read_file"],
-    "reviewer": ["read_file"],
+    "coder": ["read_file", "bash", "ctx_read"],
+    "tester": ["bash", "read_file", "ctx_read"],
+    "reviewer": ["read_file", "ctx_read"],
 }
 
 MAX_STEPS = 20  # 一次思考里最多调用几次模型，防止剧本或模型出错时死循环
