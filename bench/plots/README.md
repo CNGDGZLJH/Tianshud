@@ -2,7 +2,7 @@
 
 每张图一个脚本，命名为 `<实验>_<内容>.py`（例如 `E2_tokens.py`），只读 `collect.py` 汇总出的 CSV（默认 `bench/results/results.csv`），输出 PDF 和 300 dpi 的 PNG 到 `bench/results/figs/`。`make bench` 最后一步调 `make_all.py` 画全部图；只想重画就 `make plots`，单画一张就 `python3 bench/plots/E2_tokens.py`。
 
-统一风格（规划书 9.7、11.3 节）由 `common.py` 管：白底，字体 Noto Sans CJK SC，一种主色加灰阶（主色给排在最后的配置，也就是「天枢完整」，对照组用灰色），图里不写标题（标题写在文档的图注里），误差线是多次运行的标准差；成功率这类比率先按种子算，再对种子求标准差。`status` 不是 `ok` 的运行不进图。
+统一风格（规划书 9.7、11.3 节）由 `plotkit.py` 管（不叫 common.py，免得和场景一的 `agents/common.py` 在同一个 pytest 进程里串模块）：白底，字体 Noto Sans CJK SC，一种主色加灰阶（主色给排在最后的配置，也就是「天枢完整」，对照组用灰色），图里不写标题（标题写在文档的图注里），误差线是多次运行的标准差；成功率这类比率先按种子算，再对种子求标准差。`status` 不是 `ok` 的运行不进图。
 
 | 脚本 | 读哪些列 | 画什么 |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 import sys
 
-import common as c
+import plotkit as c
 
 EXP, NAME = "E4", "E4_recovery"
 

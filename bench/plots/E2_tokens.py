@@ -6,7 +6,7 @@
 
 import sys
 
-import common as c
+import plotkit as c
 
 EXP, NAME = "E2", "E2_tokens"
 
@@ -38,7 +38,7 @@ def draw(rows):
             )
     ax.set_xticks(xs, names)
     ax.set_ylabel("每个任务的 prompt token")
-    ax.legend(loc="upper right")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2)  # 放图下面，不压柱顶的命中率
     fig.tight_layout()
     return fig
 

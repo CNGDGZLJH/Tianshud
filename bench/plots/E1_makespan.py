@@ -5,7 +5,7 @@
 
 import sys
 
-import common as c
+import plotkit as c
 
 EXP, NAME = "E1", "E1_makespan"
 

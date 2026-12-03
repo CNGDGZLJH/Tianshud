@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import common  # noqa: E402
+import plotkit  # noqa: E402
 
 
 def scripts() -> list[Path]:
@@ -19,8 +19,8 @@ def scripts() -> list[Path]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="画全部图")
-    ap.add_argument("--csv", default=str(common.RESULTS / "results.csv"))
-    ap.add_argument("--out", default=str(common.RESULTS / "figs"))
+    ap.add_argument("--csv", default=str(plotkit.RESULTS / "results.csv"))
+    ap.add_argument("--out", default=str(plotkit.RESULTS / "figs"))
     a = ap.parse_args(argv)
     made = skipped = failed = 0
     for f in scripts():
@@ -28,7 +28,7 @@ def main(argv=None) -> int:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         try:
-            rc = common.main(mod.EXP, mod.NAME, mod.draw, ["--csv", a.csv, "--out", a.out])
+            rc = plotkit.main(mod.EXP, mod.NAME, mod.draw, ["--csv", a.csv, "--out", a.out])
         except Exception as e:  # 一张图坏了不影响别的图
             print(f"{f.stem}：出错 {type(e).__name__}: {e}", file=sys.stderr)
             failed += 1
