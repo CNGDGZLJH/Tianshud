@@ -5,6 +5,7 @@ package sched
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -87,6 +88,7 @@ type Sched struct {
 	now      func() time.Time
 	// admitGate 由 PSI 反馈注入（4.5）：返回 false 时暂停准入新任务。
 	// nil 表示不设门（默认放行），不影响第 1 周行为。
+	save      func(*Task) error
 	admitGate func() bool
 }
 
@@ -149,6 +151,9 @@ func (s *Sched) Submit(t *Task) error {
 	if s.allDepsDoneLocked(t) {
 		t.State = Ready
 	}
+	if err := s.persist(t); err != nil {
+		return err
+	}
 	s.tasks[t.ID] = t
 	s.recomputeRanksLocked()
 	return nil
@@ -169,6 +174,9 @@ func (s *Sched) Complete(id string, actual time.Duration, memPeak int64) error {
 	t.State = Done
 	c := actual.Seconds()
 	s.est[id] = AlphaEMA*c + (1-AlphaEMA)*s.est[id]
+	if err := s.persist(t); err != nil {
+		return err
+	}
 	s.unlockSuccessorsLocked(id)
 	s.recomputeRanksLocked()
 	return nil
@@ -186,6 +194,9 @@ func (s *Sched) Fail(id string) error {
 		s.admitted = s.admitted.Sub(t.Demand)
 	}
 	t.State = Failed
+	if err := s.persist(t); err != nil {
+		return err
+	}
 	s.recomputeRanksLocked()
 	return nil
 }
@@ -309,8 +320,13 @@ func (s *Sched) Admit() []string {
 				continue
 			}
 		}
-		s.admitted = next
 		t.State = Running
+		if err := s.persist(t); err != nil {
+			t.State = Ready
+			slog.Error("任务准入落盘失败", "task", t.ID, "err", err)
+			continue
+		}
+		s.admitted = next
 		started = append(started, t.ID)
 	}
 	s.mu.Unlock()
@@ -356,6 +372,9 @@ func (s *Sched) SetAgent(id, agentID string) {
 	defer s.mu.Unlock()
 	if t, ok := s.tasks[id]; ok {
 		t.AgentID = agentID
+		if err := s.persist(t); err != nil {
+			slog.Error("绑定任务 Agent 落盘失败", "err", err)
+		}
 	}
 }
 
@@ -363,4 +382,34 @@ func (s *Sched) Admitted() Resources {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.admitted
+}
+
+func (s *Sched) persist(t *Task) error {
+	if s.save != nil {
+		return s.save(t)
+	}
+	return nil
+}
+
+// Restore 在开始监听和准入之前重建任务依赖与占用的资源。
+func (s *Sched) Restore(tasks []*Task, save func(*Task) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.save = save
+	for _, t := range tasks {
+		s.tasks[t.ID] = t
+		s.est[t.ID] = t.Est
+		for _, dep := range t.Deps {
+			s.succs[dep] = append(s.succs[dep], t.ID)
+		}
+		if t.State == Running {
+			s.admitted = s.admitted.Add(t.Demand)
+		}
+	}
+	for _, t := range tasks {
+		if t.State == Pending && s.allDepsDoneLocked(t) {
+			t.State = Ready
+		}
+	}
+	s.recomputeRanksLocked()
 }

@@ -280,13 +280,14 @@ def check3(base: Path) -> dict:
         size += len(s) + 1
     log.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with Daemon(base / "daemon-swap", {"layout": "stable", "swap_out": True, "compress": "off"}) as d:
-        d.submit("swap", "swap", out)
+        tid = d.submit("swap", "swap", out)
         agent = handoff(d, out, f"logs/test.log={log}")
         state = d.wait_agent(out, "swap", agent)
+        task = d.wait_task(tid, timeout=15)
+        recovered = d.client.request("GET", f"/v1/agents/{agent}")
     r = load(out, "swap")
     view = r.get("view", {})
     want = [s for s in lines[119:125]]
-    # 不看 Agent 的终态：重启后接管的 Agent 退出了，tianshud 目前察觉不到（记在验收记录里，归恢复流程）
     ok = (
         not errors(out)
         and log.stat().st_size >= 50 * 1024
@@ -294,7 +295,15 @@ def check3(base: Path) -> dict:
         and all(w in r.get("lines", "") for w in want)
     )
     return {
-        "pass": ok,
+        "pass": bool(
+            ok
+            and state == "EXITED"
+            and recovered.get("exit_reason") == "done"
+            and task["state"] == "DONE"
+            and task.get("agent_id") == agent
+        ),
+        "task_state": task["state"],
+        "exit_reason": recovered.get("exit_reason"),
         "agent_state": state,
         "agent": agent,
         "log_bytes": log.stat().st_size,
@@ -313,15 +322,25 @@ def check4(base: Path) -> dict:
     step.write_text("\n".join(f"row {i:03d}: value={i * 7 % 101} status=ok" for i in range(130)) + "\n")
     ctx = {"layout": "stable", "swap_out": True, "compress": "swap-drop", "budget": 8000}
     with Daemon(base / "daemon-budget", ctx) as d:
-        d.submit("budget", "budget", out)
+        tid = d.submit("budget", "budget", out)
         agent = handoff(d, out, f"logs/step.txt={step}")
         state = d.wait_agent(out, "budget", agent)
+        task = d.wait_task(tid, timeout=15)
+        recovered = d.client.request("GET", f"/v1/agents/{agent}")
     r = load(out, "budget")
     steps = r.get("steps", [])
     peak = max((max(s["view_tokens"], s["after_tool"]) for s in steps), default=None)
     ok = not errors(out) and r.get("done") and len(steps) == 40 and peak is not None and peak <= 8000
     return {
-        "pass": bool(ok),
+        "pass": bool(
+            ok
+            and state == "EXITED"
+            and recovered.get("exit_reason") == "done"
+            and task["state"] == "DONE"
+            and task.get("agent_id") == agent
+        ),
+        "task_state": task["state"],
+        "exit_reason": recovered.get("exit_reason"),
         "agent_state": state,
         "agent": agent,
         "steps": len(steps),

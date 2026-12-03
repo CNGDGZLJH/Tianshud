@@ -31,6 +31,8 @@ type Manager struct {
 	cg        *cgroup.Manager
 	acbs      map[string]*acb.ACB
 	cmds      map[string]*exec.Cmd // 运行中的进程（Recover 收养的没有）
+	exitDir   string
+	adopted   map[string]bool
 	oomBase   map[string]int64
 	gens      map[string]int    // 代数：Restart 后旧 watch 结果作废
 	killed    map[string]string // Kill 与 watch 的会合标记
@@ -46,6 +48,7 @@ func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
 		store: st, cg: cg,
 		acbs:      map[string]*acb.ACB{},
 		cmds:      map[string]*exec.Cmd{},
+		adopted:   map[string]bool{},
 		oomBase:   map[string]int64{},
 		gens:      map[string]int{},
 		killed:    map[string]string{},
@@ -127,7 +130,10 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	cmd := exec.Command(req.Cmd[0], req.Cmd[1:]...)
+	cmd, err := m.agentCommand(id, 0, req.Cmd)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Dir = req.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
@@ -232,7 +238,8 @@ func (m *Manager) transitLocked(a *acb.ACB, to acb.State, reason string) error {
 	// 但 tsctl kill 不能因此卡死。
 	force := to == acb.Exited && (reason == "killed" || reason == "timeout")
 	orphan := reason == "orphan" && to == acb.Failed && from != acb.Exited
-	if !force && !orphan && !acb.CanTransit(from, to) {
+	adoptedExit := m.adopted[a.ID] && to == acb.Exited
+	if !force && !orphan && !adoptedExit && !acb.CanTransit(from, to) {
 		return fmt.Errorf("%w: %s -> %s (%s)", ErrBadTransit, a.ID, from, to)
 	}
 	if err := m.store.AppendTransition(a.ID, from, to, reason); err != nil {
@@ -374,7 +381,10 @@ func (m *Manager) Restart(id string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	cmd := exec.Command(a.Cmdline[0], a.Cmdline[1:]...)
+	cmd, err := m.agentCommand(id, a.Restarts+1, a.Cmdline)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = a.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
@@ -493,6 +503,21 @@ func (m *Manager) UpdateUsage(id string) {
 	if !ok || a.State == acb.Exited {
 		return
 	}
+	// 接管的进程不是当前 daemon 的子进程。组清空后内核无法再提供 wait 状态。
+	if m.adopted[id] && len(st.Procs) == 0 && m.cmds[id] == nil {
+		code, reason := m.recordedExit(a)
+		a.ExitCode = code
+		if st.OOMKills > m.oomBase[id] {
+			reason = "oom"
+		}
+		if a.State == acb.Failed {
+			reason = a.ExitReason
+		}
+		if err := m.transitLocked(a, acb.Exited, reason); err == nil {
+			delete(m.adopted, id)
+		}
+		return
+	}
 	a.Usage.CPUUsec = st.CPUUsec
 	a.Usage.MemPeak = st.MemPeak
 	_ = m.store.PutACB(a)
@@ -565,11 +590,22 @@ func (m *Manager) Recover() error {
 		}
 		procs, err := m.cg.Stats(a.ID)
 		if err == nil && len(procs.Procs) > 0 {
+			m.adopted[a.ID] = true
+			m.oomBase[a.ID] = procs.OOMKills
 			a.PID = procs.Procs[0] // 收养：状态保持库里的值
 			continue
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("recover %s: %w", a.ID, err)
+			return fmt.Errorf("读取恢复组 %s: %w", a.ID, err)
+		}
+		if code, reason := m.recordedExit(a); reason != "unknown" {
+			m.adopted[a.ID] = true
+			a.ExitCode = code
+			if err := m.transitLocked(a, acb.Exited, reason); err != nil {
+				return err
+			}
+			delete(m.adopted, a.ID)
+			continue
 		}
 		if err := m.transitLocked(a, acb.Failed, "orphan"); err != nil {
 			return err
