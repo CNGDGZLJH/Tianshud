@@ -62,7 +62,7 @@ func TestContextEndpoints(t *testing.T) {
 	}
 	for body, code := range map[string]int{
 		`{"op":"map","refs":["不存在"]}`: http.StatusNotFound,
-		`{"op":"compress"}`:           http.StatusNotImplemented,
+		`{"op":"fork"}`:               http.StatusNotImplemented,
 	} {
 		if rec := agentReq(s, "POST", "/v1/agents/a-1/ctx", "a-1", body); rec.Code != code {
 			t.Fatalf("%s 应当返回 %d，实际 %d", body, code, rec.Code)

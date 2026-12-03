@@ -20,6 +20,16 @@ type Config struct {
 	PoliciesDir string        `yaml:"policies_dir"` // 能力表目录
 	Enforcer    string        `yaml:"enforcer"`     // noop、cgroup、sched_ext
 	Gateway     GatewayConfig `yaml:"gateway"`
+	Context     ContextConfig `yaml:"context"`
+}
+
+// ContextConfig 是上下文管理器的配置（第 6 章，安南维护）。做 E2 消融实验时逐项打开。
+type ContextConfig struct {
+	Budget         int    `yaml:"budget"`          // 每个 Agent 视图默认的 token 预算，超了按算法 6.1 压缩；0 表示不限
+	Layout         string `yaml:"layout"`          // stable（默认，稳定前缀布局）或 naive（框架默认顺序，对照用）
+	SwapOut        *bool  `yaml:"swap_out"`        // 超过 2000 token 的工具结果换出成存根，默认开
+	Compress       string `yaml:"compress"`        // 超预算时怎么压：swap-drop（默认，换出和丢弃）、full（再加摘要）、off
+	SummaryBackend string `yaml:"summary_backend"` // 摘要用的后端，空表示用网关的默认后端
 }
 
 // GatewayConfig 是模型网关的配置。

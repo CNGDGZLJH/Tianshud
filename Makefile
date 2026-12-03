@@ -8,7 +8,7 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X tianshu/internal/version.Version=$(VERSION)
 MOCK_PORT ?= 8900
 
-.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock bench rootfs clean
+.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock bench plots rootfs clean
 
 help:  ## 列出全部目标
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -68,8 +68,13 @@ run: build  ## 起模拟模型服务和 tianshud（configs/dev.yaml），Ctrl-C 
 mock:  ## 只起模拟模型服务
 	$(PY) tools/mock_llm.py --port $(MOCK_PORT)
 
-bench:  ## 跑第 9 章的实验：make bench 或 make bench EXP=E2
-	$(PY) bench/run.py $(if $(EXP),--exp $(EXP))
+bench:  ## 跑第 9 章的实验、汇总、出图：make bench，make bench EXP=E2，QUICK=1 只跑 1 个种子 2 个任务估算花费
+	@$(PY) bench/run.py $(if $(EXP),--exp $(EXP)) $(if $(QUICK),--quick) $(if $(RESUME),--resume); rc=$$?; \
+	$(PY) bench/collect.py && $(PY) bench/plots/make_all.py && exit $$rc
+
+plots:  ## 只重新汇总结果、画图（不跑实验）
+	$(PY) bench/collect.py
+	$(PY) bench/plots/make_all.py
 
 rootfs:  ## 构建 microVM 的根文件系统和内核镜像（王浩）
 	@echo "make rootfs 还没有实现（第 5 章，王浩）"; exit 1

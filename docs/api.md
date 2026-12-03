@@ -72,6 +72,18 @@
 
 错误：403 调用方不是这个 Agent；400 请求格式不对、视图为空或后端不存在；409 Agent 当前状态不能发模型调用（例如 SUSPENDED）；429 全局 token 上限（`gateway.max_tokens`）已用完；502 后端出错；501 tianshud 没装模型网关。
 
+### 上下文段与视图（安南）
+
+- `POST /v1/ctx/segments`：`{"role", "content", "kind"}` → `{"id", "tokens"}`。`kind` 取 `system`、`shared`、`task`、`history`、`tool`、`summary`，不写时 `role` 为 `system` 的算 `system`，其余算 `history`。`system`、`shared` 段没有属主，其余归调用方。段 ID 不是正文的哈希（见 `docs/decisions.md` 2026-12-03），不要自己算。
+- `GET /v1/ctx/segments/{id}` → `{"id", "kind", "role", "content", "tokens", "taint"}`。只能读自己视图里的段，或者视图里存根换出的完整段，否则 403。
+- `POST /v1/agents/{id}/ctx` → `{"version", "refs", "budget", "tokens"}`：
+  - `{"op": "map" | "unmap", "refs": [...]}`：`map` 时 system、shared、task 段已经在视图里就不重复映射；
+  - `{"op": "budget", "budget": N}`：改视图的 token 预算（0 不限），超了马上压缩；
+  - `{"op": "compress"}`：超预算时按算法 6.1 压缩，没超什么也不做。模型调用前 tianshud 也会自动压。压缩了会发 `ctx.compressed` 事件，`data` 是 `{"before", "after", "steps", "version"}`。
+- `GET /v1/agents/{id}/ctx`（表 2.1 之外加的）→ `{"agent", "version", "budget", "tokens", "blobs", "segments": [{"id", "kind", "role", "owner", "tokens", "refs", "taint", "full"}]}`，段按拼 prompt 的顺序，`full` 是存根指向的完整段。Agent 自己能看；不带 `X-Agent-Id` 的 root 客户端也能看（`tsctl ctx ID`）。
+- `POST /v1/agents` 带 `parent` 时默认按引用继承父 Agent 的视图，`"inherit_ctx": false` 时不继承。
+- 工具调用的回复多了 `swapped`：`{"handle", "swapped"}`。输出超过 2000 token 时 `swapped` 为 true，`handle` 是存根，完整内容用内置工具 `ctx_read` 按行读：`POST /v1/agents/{id}/tool` `{"name": "ctx_read", "args": {"id": 完整段 ID, "start": 1, "end": 50}}`。SDK 里是 `ctx.read(id, start, end)`。
+
 ## 数据结构
 
 - ACB：`internal/acb/acb.go`（JSON 字段名就是结构体 tag）
