@@ -53,4 +53,23 @@ scenarios/data/
 ## 两种跑法
 
 - **B0**（LangGraph 版）：`python3 scenarios/b0/data.py --task data-001`，见 `scenarios/b0/README.md`。
-- **天枢版**：还没写（第 3 周），照场景一的写法用 SDK 写三个 Agent 程序和 `run.py`，提示词、工具表从 `roles.py` 取。
+- **天枢版**：`python3 scenarios/data/run.py --task data-001 [--sock PATH] [--header] [--keep] [-v]`。
+  三个 Agent 程序在 `agents/`（`coordinator.py`、`analyst.py`、`reporter.py`），照场景一的写法用 SDK 写，
+  提示词、工具表从 `roles.py` 取。tianshud 要配好模拟服务，剧本同 B0（`tools/scripts/data_*.json`）。
+
+## 天枢版怎么协作
+
+1. `run.py` 把 `<数据集>.csv` 和 `<数据集>.md` 放进工作目录，提交任务，任务由 Coordinator 接手。
+2. Coordinator 把数据说明建成**共享段**（`kind=shared`），分析问题建成 task 段，调模型拆出子问题，
+   派生 Reporter 和 N 个 Analyst（`inherit_ctx=False`，各自的视图从自己的系统说明开始），队伍名单放黑板。
+3. Coordinator 先告诉 Reporter「共 N 个子问题」（带分析问题段的句柄），再给每个 Analyst 发子问题，
+   消息只带数据说明的句柄，正文不复制（7.2 节）。
+4. Analyst 映射数据说明、写子问题，用 `bash` 跑 Python 算完，把「子问题 k：…＋结论」建成 task 段，只把句柄发给 Reporter，然后退出。
+5. Reporter 收齐 N 份，按编号依次映射进视图，调模型写报告，报告放上黑板（`data-report-<Coordinator ID>`），告诉 Coordinator 后退出。
+6. Coordinator 回收子 Agent 后退出；`run.py` 从黑板取报告判分。Reporter 没交报告就退出时，Coordinator 不再干等。
+
+测试 `tests/test_data_run.py` 用场景一的假 tianshud 把 5 个任务从头跑到尾，并检查：数据说明只有一个段、
+Coordinator 和每个 Analyst 映射同一个句柄；视图布局和 B0 一致；各角色的模型调用次数和 B0 相同。
+
+还没做的：`msg_bytes` 这一列天枢版暂时留空（总线还不统计字节数，E5 之前从 `/v1/events` 的总线事件取）；
+没在真 tianshud 上跑过，Analyst 要用 `bash`，和场景一一样等王浩的执行器。

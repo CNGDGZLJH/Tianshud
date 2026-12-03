@@ -1,0 +1,70 @@
+"""场景二（并行数据分析）三个天枢版角色共用的部分：模型与工具的循环、收消息、黑板上的队伍名单。
+
+照规划书代码 3.2 写：模型调用（me.llm）和工具调用（me.tool）都陷入 tianshud。角色说明、工具表、
+任务和子问题标记从 scenarios/data/roles.py 取，和 B0（scenarios/b0/data.py）一字不差（9.2 节）。
+
+协作流程：
+    Coordinator ──子问题＋数据说明的句柄──▶ Analyst × N（并行）──结论段的句柄──▶ Reporter
+         │                                                                     │
+         └──────────────────────分析问题段的句柄、子问题个数───────────────────▶│
+    Reporter 把报告放上黑板、告诉 Coordinator；Coordinator 等子 Agent 都退出后自己退出。
+
+数据说明是一个共享段（kind=shared），只存一份，N 个 Analyst 和 Coordinator 映射同一个句柄（6.2、7.2 节）；
+各 Agent 的视图布局和 B0 相同，见 scenarios/data/README.md「消息布局」。负责人：安南。
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(DATA.parents[1] / "sdk" / "python"))
+sys.path.insert(0, str(DATA))
+
+from roles import MAX_STEPS  # noqa: E402
+
+import tianshu  # noqa: E402
+from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
+
+IDLE_S = 900  # 这么久收不到消息就自己退出，不留孤儿进程
+DONE = "完成"
+
+
+def team_key(coordinator_id: str) -> str:
+    """黑板上放队伍名单的键（键里不能有 /）。"""
+    return f"data-team-{coordinator_id}"
+
+
+def report_key(coordinator_id: str) -> str:
+    """黑板上放最终报告的键，run.py 从这里取报告判分。"""
+    return f"data-report-{coordinator_id}"
+
+
+def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> str:
+    """反复调用模型，模型要工具就执行工具，直到模型给出不调工具的回复（和场景一的 think 相同）。"""
+    for _ in range(MAX_STEPS):
+        reply = me.llm(ctx, tools=tools)
+        if reply.tool_call is None:
+            return reply.text
+        name, args = reply.tool_call.name, reply.tool_call.args
+        try:
+            res = me.tool(name, **args)
+        except DaemonNotImplementedError:
+            raise
+        except TianshuError as e:
+            ctx.append("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
+            continue
+        ctx.append_tool_result(res)
+    raise RuntimeError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
+
+
+def recv_until(me: tianshu.Agent, idle_s: float = IDLE_S, poll_s: float = 30) -> tianshu.Message | None:
+    """阻塞收下一条消息；idle_s 秒都没有消息返回 None。"""
+    deadline = time.monotonic() + idle_s
+    while time.monotonic() < deadline:
+        m = me.recv(timeout_s=min(poll_s, max(1.0, deadline - time.monotonic())))
+        if m is not None:
+            return m
+    return None
