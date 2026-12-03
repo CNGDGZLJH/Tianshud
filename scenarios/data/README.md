@@ -75,4 +75,8 @@ Coordinator 和每个 Analyst 映射同一个句柄；视图布局和 B0 一致�
 （`data-bytes-<Agent ID>`），`run.py` 汇总。口径和 B0 对齐，只计 Coordinator → Analyst 的派活和
 Analyst → Reporter 的结论；段正文不复制，所以不计。
 
-还没做的：没在真 tianshud 上跑过，Analyst 要用 `bash`，和场景一一样等王浩的执行器。
+真 tianshud（12-03）：在 openEuler 虚拟机上，用 M1 联调的集成树（main 加 !18、!19、!25）配模拟服务，5 个任务全部跑通，
+报告答全，Agent 数 5 到 6 个，`msg_bytes` 740 到 1098 字节。共享段、句柄授权（!19）、总线、黑板都走的是真 daemon。
+但 Analyst 的 `bash` 没有真正执行：`policies/` 里还没有 coordinator、analyst、reporter 的能力表，也还没有受限执行器，
+工具调用被拒以后，模拟服务的剧本照样给出结论，所以答案数字来自剧本。用真模型跑之前要补上这两样
+（能力表 Analyst 需要 `read_file`、`bash`，另外两个角色不用工具）。
