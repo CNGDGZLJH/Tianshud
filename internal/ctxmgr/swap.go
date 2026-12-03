@@ -28,7 +28,7 @@ const (
 func (m *Manager) PutToolResult(agent, tool, output string) (handle string, swapped bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if EstimateTokens(output) <= SwapThreshold {
+	if m.Policy.NoSwap || EstimateTokens(output) <= SwapThreshold {
 		return m.putLocked(ToolOut, "tool", agent, output, true, ""), false
 	}
 	full := m.putLocked(ToolOut, "tool", agent, output, true, "")

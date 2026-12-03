@@ -38,8 +38,17 @@ const (
 )
 
 // stableKind 为真的 Kind 在所有 Agent 里按段的创建顺序排，保证共享前缀逐 token 相同；
-// 其余（历史、工具结果、摘要）按在视图里出现的位置排，保持对话的先后。
+// 其余（历史、工具结果、摘要）合成一组，按在视图里出现的位置排，保持对话的先后：
+// 工具结果要紧跟在调用它的那条回复后面，摘要要在它替换的那段历史的位置上。
 func stableKind(k Kind) bool { return k <= Task }
+
+// group 是排序用的组：稳定的 Kind 各自一组，其余合成一组排在最后。
+func group(k Kind) Kind {
+	if stableKind(k) {
+		return k
+	}
+	return History
+}
 
 // Segment 是上下文的最小单位，内容不可变。
 // 正文按 SHA-256 只存一份；多个视图引用同一个段时 Refs 加一（类似共享页）。
@@ -84,6 +93,11 @@ type Manager struct {
 	seq   uint64
 	views map[string]*View   // 每个 Agent 当前的视图
 	hist  map[string][]*View // 只放内存时保留的旧版本；持久化时旧版本在 view_versions 表
+
+	// Policy 是上下文管理的开关（E2 消融实验用）；DefaultBudget 是新视图的 token 预算，0 表示不限。
+	// 都在开始服务前设好，之后不改。
+	Policy        Policy
+	DefaultBudget int
 
 	db      *sql.DB // nil 表示只放内存
 	blobDir string
@@ -209,7 +223,7 @@ func (m *Manager) currentLocked(agent string) *View {
 	if v, ok := m.views[agent]; ok {
 		return v
 	}
-	return &View{Agent: agent}
+	return &View{Agent: agent, Budget: m.DefaultBudget}
 }
 
 // AppendTo 把段追加进 Agent 当前的视图，新版本成为当前视图。
@@ -429,7 +443,7 @@ func (m *Manager) Order(v *View) []string {
 
 // Assemble 把视图拼成发给模型的消息。排序规则（6.4 节）：先按 Kind（稳定的在前）；
 // System、Shared、Task 内按段的创建先后，这样所有 Agent 的 prompt 都以相同的段开头，
-// 推理引擎的前缀缓存能命中；历史、工具结果、摘要按在视图里的先后，保持对话顺序。
+// 推理引擎的前缀缓存能命中；历史、工具结果、摘要合在一起按在视图里的先后，保持对话顺序。
 func (m *Manager) Assemble(v *View) []Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -443,7 +457,8 @@ func (m *Manager) Assemble(v *View) []Message {
 	return msgs
 }
 
-// sortStable 按上面的规则排列段 ID，跳过不存在的段。调用方持锁。
+// sortStable 按上面的规则排列段 ID，跳过不存在的段。Policy.NaiveOrder 时按视图里的先后（框架默认，
+// E2 的对照）。调用方持锁。
 func (m *Manager) sortStable(refs []string) []string {
 	type item struct {
 		id  string
@@ -457,8 +472,11 @@ func (m *Manager) sortStable(refs []string) []string {
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := m.segs[items[i].id], m.segs[items[j].id]
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
+		if m.Policy.NaiveOrder {
+			return items[i].pos < items[j].pos
+		}
+		if group(a.Kind) != group(b.Kind) {
+			return group(a.Kind) < group(b.Kind)
 		}
 		if stableKind(a.Kind) {
 			return a.seq < b.seq
@@ -476,13 +494,7 @@ func (m *Manager) sortStable(refs []string) []string {
 func (m *Manager) Tokens(v *View) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
-	for _, id := range v.Refs {
-		if s, ok := m.segs[id]; ok {
-			n += s.Tokens
-		}
-	}
-	return n
+	return m.tokensLocked(v.Refs)
 }
 
 // EstimateTokens 粗略估计 token 数：中文按字，其余按 4 字符一个（和 tools/mock_llm.py 一致）。
