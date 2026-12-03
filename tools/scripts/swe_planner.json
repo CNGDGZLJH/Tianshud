@@ -110,6 +110,336 @@
         },
         "问题在 toolz/itertoolz.py 的 get：default 参数的默认值是 None，于是没传 default 时也走了返回默认值的分支。默认值应当是哨兵 no_default，表示没有默认值、要抛异常。Tester 验证越界下标抛 IndexError、缺失的键抛 KeyError、显式 default 仍然生效。"
       ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-004】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def natural_list",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/lists.py"
+          }
+        },
+        "问题在 humanize/lists.py 的 natural_list：三项及以上时，逗号连接的部分切片切成了 items[:-2]，少了倒数第二项。应当是除最后一项以外的全部，即 items[:-1]。Tester 验证三项、四项，以及一项、两项不变。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-005】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def apnumber",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        "问题在 humanize/number.py 的 apnumber：判断要不要拼成单词的条件写成了 0 < value < 10，把 0 排除在外了。应当是 0 <= value < 10。Tester 验证 0、'0'、5、9、10、-1。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-006】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def apnumber",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        "问题在 humanize/number.py 的 apnumber：转换数字时只捕获了 TypeError，float('foo') 抛的 ValueError 没有捕获。应当同时捕获 TypeError 和 ValueError，原样返回 str(value)。Tester 验证 'foo'、空字符串、None 和 '7'。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-007】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def naturalday",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/time.py"
+          }
+        },
+        "问题在 humanize/time.py 的 naturalday：format 参数的默认值写成了 '%d %b'，日在月前面。文档约定的默认格式是 '%b %d'。Coder 改默认值；Tester 验证默认格式、显式 format 和今天。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-008】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def intcomma",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        "问题在 humanize/number.py 的 intcomma：字符串输入一律用 int(float(value)) 转换，小数部分被截掉了。应当和数字输入一致：带小数点的字符串按浮点数处理，整数字符串仍按整数处理。Tester 验证 '1234.5'、'9876543.21'。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：humanize-009】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def clamp",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        "问题在 humanize/number.py 的 clamp：判断超过上限用的是 value >= ceil，等于上限也被当成超出。应当是严格大于。Tester 验证等于上限、超过上限、低于下限三种情况。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-003】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def tail(",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        "问题在 toolz/itertoolz.py 的 tail：先尝试切片 seq[-n:]，失败时退回 deque，但只捕获了 KeyError，生成器切片抛的 TypeError 没有捕获。Coder 把 TypeError 加回去；Tester 验证生成器、迭代器和列表。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-004】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def partition_all",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        "问题在 toolz/itertoolz.py 的 partition_all：序列有长度时，最后一组按 len(seq) % n - 1 截断，多减了一。应当截到 len(seq) % n。Tester 验证 5 个分 2 组、8 个分 3 组，以及迭代器输入。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-005】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def update_in",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        "问题在 toolz/dicttoolz.py 的 update_in：default 参数的默认值写成了 0，键不存在时 func 收到 0。文档约定默认是 None。Tester 验证缺键、嵌套缺键、已有键和显式 default。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-006】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def take_nth",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        "问题在 toolz/itertoolz.py 的 take_nth：islice 的起点写成了 1，跳过了第一个元素。应当从 0 开始。Tester 验证步长 1、2、3。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-007】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def topk",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        "问题在 toolz/itertoolz.py 的 topk：把 key 转成 getter 的条件反了，现在是可调用的 key 被包成 getter，下标反而原样交给 heapq。应当是 key 不可调用时才转换。Tester 验证下标 key、函数 key 和不传 key。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：toolz-008】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def merge_with",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        "问题在 toolz/dicttoolz.py 的 merge_with：只传一个参数时，判断它是不是字典列表的条件反了，应当是参数不是 Mapping 时才把它展开成字典序列。Tester 验证字典列表、单个字典和分开传的多个字典。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：inflection-001】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def parameterize",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        "问题在 inflection/__init__.py 的 parameterize：separator 参数的默认值写成了下划线，文档约定的默认分隔符是连字符 '-'。Tester 验证默认分隔符、首尾的标点和显式 separator。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：inflection-002】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def underscore",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        "问题在 inflection/__init__.py 的 underscore：在小写字母和大写字母之间加下划线的正则只认 [a-z]，漏了数字。应当是 [a-z\\d]。Tester 验证 Area51Controller、Html5Parser 和纯字母的驼峰名。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：planner】",
+        "【任务：inflection-003】"
+      ],
+      "replies": [
+        {
+          "tool": "grep",
+          "args": {
+            "pattern": "def pluralize",
+            "path": "."
+          }
+        },
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        "问题在 inflection/__init__.py 的 pluralize：查不可数名词表时没有先转小写，表里都是小写，大写开头的 Sheep 查不到。应当用 word.lower() 去查。Tester 验证 Sheep、Information 和普通单词。"
+      ]
     }
   ]
 }

@@ -1,0 +1,8 @@
+{
+  "id": "humanize-009",
+  "repo": "humanize",
+  "issue": "humanize.clamp 在数值正好等于上限的时候也加了 '>' 前缀：clamp(0.99, format='{:.0%}', ceil=0.99) 得到 '>99%'，文档里这个例子应该是 '99%'。真的超过上限时加前缀是对的。",
+  "bug_type": "比较符号",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

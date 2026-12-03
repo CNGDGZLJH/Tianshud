@@ -1,0 +1,8 @@
+{
+  "id": "humanize-005",
+  "repo": "humanize",
+  "issue": "humanize.apnumber(0) 返回的是 '0'，按美联社风格 0 到 9 都应该拼成单词，文档里的例子也写着 'zero'。apnumber('0') 一样不对，1 到 9 都是好的。",
+  "bug_type": "比较符号",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

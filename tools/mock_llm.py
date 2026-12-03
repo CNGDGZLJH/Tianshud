@@ -15,6 +15,8 @@
      几个任务并发跑，回复都是确定的。场景一每个角色一个这样的文件（tools/scripts/swe_*.json）。
   回复是字符串时原样给；是对象时（例如 {"tool": "read_file", "args": {...}}）转成 JSON 字符串给，
   网关把这种回复解析成工具调用。
+  没有规则命中、最后一条消息里有「【输出：N】」时，回复 N 个 token 的填充文字（场景三的合成负载
+  用它控制输出长度，见 scenarios/synth/）。
 
 负责人：安南。
 """
@@ -22,6 +24,7 @@
 import argparse
 import hashlib
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PREFILL_MS_PER_TOK = 0.05  # 预填充每 token 的模拟耗时
 DECODE_MS_PER_TOK = 20.0  # 解码每 token 的模拟耗时
 CHUNK = 128  # 前缀缓存的块大小（字符）
+OUT_MARK = re.compile(r"【输出：(\d+)】")  # 合成负载指定输出 token 数
 
 
 def ntok(text):
@@ -101,7 +105,10 @@ class Handler(BaseHTTPRequestHandler):
         hit, total = Handler.cache.hits(prompt)
         rule = pick_rule(Handler.rules, prompt)
         with Handler.turn_lock:
-            if rule is None:
+            want = OUT_MARK.search(body["messages"][-1].get("content") or "") if body["messages"] else None
+            if rule is None and want:
+                reply = "tok " * max(1, int(want.group(1)))  # 每 4 个 ASCII 字符算 1 个 token（ntok）
+            elif rule is None:
                 reply = Handler.script[Handler.turn % len(Handler.script)]
             else:
                 n = sum(1 for m in body["messages"] if m.get("role") == "assistant")

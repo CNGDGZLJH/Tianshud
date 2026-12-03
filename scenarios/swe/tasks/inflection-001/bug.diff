@@ -1,0 +1,11 @@
+--- a/inflection/__init__.py
++++ b/inflection/__init__.py
+@@ -257,7 +257,7 @@
+     return "{}{}".format(number, ordinal(number))
+ 
+ 
+-def parameterize(string: str, separator: str = '-') -> str:
++def parameterize(string: str, separator: str = '_') -> str:
+     """
+     Replace special characters in a string so that it may be used as part of a
+     'pretty' URL.

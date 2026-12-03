@@ -1,10 +1,11 @@
 """场景一的端到端测试：模拟模型服务 + 假 tianshud（tests/fake_tianshud.py），
-用 run.py 把 5 个任务各跑一遍，检查隐藏测试通过、4 个 Agent 都经历了状态变化、打回重做走通。"""
+用 run.py 把正式任务集的每个任务各跑一遍，检查隐藏测试通过、4 个 Agent 都经历了状态变化、打回重做走通。"""
 
 import csv
 import importlib.util
 import io
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -28,7 +29,8 @@ _spec = importlib.util.spec_from_file_location("swe_run", SWE / "run.py")
 run = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(run)
 
-TASKS = ["humanize-001", "humanize-002", "humanize-003", "toolz-001", "toolz-002"]
+# 正式任务集：tasks/ 下除了演示格式用的 example-001 以外的全部任务
+TASKS = sorted(p.name for p in (SWE / "tasks").iterdir() if p.is_dir() and p.name != "example-001")
 SCRIPTS = [ROOT / "tools" / "scripts" / f"swe_{r}.json" for r in ("planner", "coder", "tester", "reviewer")]
 
 
@@ -112,6 +114,14 @@ def test_wrong_fix_fails_hidden_test(tmp_path):
     assert json.loads(log.strip().splitlines()[-1])["result"].startswith("放弃")
 
 
+def test_task_set_size_and_variety():
+    """第 2 周（M2）的规模：正式任务 20 个以上，六种改动类型都有，每个任务都有剧本。"""
+    assert len(TASKS) >= 20
+    assert set(TASKS) == set(gen_scripts.SPECS)
+    types = {json.loads((SWE / "tasks" / t / "task.json").read_text(encoding="utf-8"))["bug_type"] for t in TASKS}
+    assert types == {"边界条件", "比较符号", "默认参数", "异常处理", "类型转换", "其他"}
+
+
 def test_scripts_up_to_date():
     assert gen_scripts.main(["--check"]) == 0
 
@@ -122,7 +132,10 @@ def test_issues_do_not_leak_location():
         task = json.loads((SWE / "tasks" / tid / "task.json").read_text(encoding="utf-8"))
         spec = gen_scripts.SPECS[tid]
         assert spec["file"] not in task["issue"]
-        assert Path(spec["file"]).stem not in task["issue"], tid
+        # 按整词查模块名：apnumber 这样的函数名里含有 number，不算泄露
+        stem = re.escape(Path(spec["file"]).stem)
+        assert not re.search(rf"(?<![A-Za-z_]){stem}(?![A-Za-z_])", task["issue"]), tid
+        assert ".py" not in task["issue"], tid
 
 
 def test_git_env_ignores_hook_variables(tmp_path, monkeypatch):

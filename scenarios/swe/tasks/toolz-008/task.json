@@ -1,0 +1,8 @@
+{
+  "id": "toolz-008",
+  "repo": "toolz",
+  "issue": "toolz.merge_with 把字典放在列表里传进去会报 AttributeError：merge_with(sum, [{1: 1}, {1: 2}])，文档说可以传一个字典的列表。只传一个字典 merge_with(sum, {1: 1}) 也报错。分开传多个字典是好的。",
+  "bug_type": "其他",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

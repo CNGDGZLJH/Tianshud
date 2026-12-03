@@ -1,0 +1,8 @@
+{
+  "id": "toolz-004",
+  "repo": "toolz",
+  "issue": "toolz.partition_all 给列表分组时最后一组会少元素：partition_all(2, [1, 2, 3, 4, 5]) 的最后一组是 ()，应该是 (5,)；partition_all(3, list(range(8))) 的最后一组只有 (6,)。传迭代器进去反而是对的。",
+  "bug_type": "边界条件",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

@@ -112,6 +112,328 @@
         },
         "get 的 default 默认值改回哨兵 no_default。"
       ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-004】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/lists.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/lists.py\n+++ b/humanize/lists.py\n@@ -33,4 +33,4 @@\n     elif len(items) == 2:\n         return f\"{str(items[0])} and {str(items[1])}\"\n     else:\n-        return \", \".join(str(item) for item in items[:-2]) + f\" and {str(items[-1])}\"\n+        return \", \".join(str(item) for item in items[:-1]) + f\" and {str(items[-1])}\"\nEOF"
+          }
+        },
+        "natural_list 的切片改回 items[:-1]，只把最后一项留给 and。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-005】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -307,7 +307,7 @@\n         value = int(value)\n     except (TypeError, ValueError):\n         return str(value)\n-    if not 0 < value < 10:\n+    if not 0 <= value < 10:\n         return str(value)\n     return (\n         _(\"zero\"),\nEOF"
+          }
+        },
+        "apnumber 的范围判断改回 0 <= value < 10。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-006】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -305,7 +305,7 @@\n         if not math.isfinite(float(value)):\n             return _format_not_finite(float(value))\n         value = int(value)\n-    except TypeError:\n+    except (TypeError, ValueError):\n         return str(value)\n     if not 0 <= value < 10:\n         return str(value)\nEOF"
+          }
+        },
+        "apnumber 捕获的异常里补上 ValueError。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-007】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/time.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/time.py\n+++ b/humanize/time.py\n@@ -289,7 +289,7 @@\n     return value\n \n \n-def naturalday(value: dt.date | dt.datetime, format: str = \"%d %b\") -> str:\n+def naturalday(value: dt.date | dt.datetime, format: str = \"%b %d\") -> str:\n     \"\"\"Return a natural day.\n \n     For date values that are tomorrow, today or yesterday compared to\nEOF"
+          }
+        },
+        "naturalday 的 format 默认值改回 '%b %d'。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-008】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -153,7 +153,7 @@\n             value = value.replace(thousands_sep, \"\").replace(decimal_sep, \".\")\n             if not math.isfinite(float(value)):\n                 return _format_not_finite(float(value))\n-            value = int(float(value))\n+            value = float(value)\n         else:\n             if not math.isfinite(float(value)):\n                 return _format_not_finite(float(value))\nEOF"
+          }
+        },
+        "字符串不再强转整数，改成按浮点数处理。",
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -153,7 +153,10 @@\n             value = value.replace(thousands_sep, \"\").replace(decimal_sep, \".\")\n             if not math.isfinite(float(value)):\n                 return _format_not_finite(float(value))\n-            value = float(value)\n+            if \".\" in value:\n+                value = float(value)\n+            else:\n+                value = int(value)\n         else:\n             if not math.isfinite(float(value)):\n                 return _format_not_finite(float(value))\nEOF"
+          }
+        },
+        "已按审查意见修改。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：humanize-009】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "humanize/number.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/humanize/number.py\n+++ b/humanize/number.py\n@@ -514,7 +514,7 @@\n     if floor is not None and value < floor:\n         value = floor\n         token = floor_token\n-    elif ceil is not None and value >= ceil:\n+    elif ceil is not None and value > ceil:\n         value = ceil\n         token = ceil_token\n     else:\nEOF"
+          }
+        },
+        "clamp 判断上限的比较改成严格大于。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-003】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/itertoolz.py\n+++ b/toolz/itertoolz.py\n@@ -340,7 +340,7 @@\n     \"\"\"\n     try:\n         return seq[-n:]\n-    except KeyError:\n+    except (TypeError, KeyError):\n         return tuple(collections.deque(seq, n))\n \n \nEOF"
+          }
+        },
+        "tail 捕获的异常里补上 TypeError。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-004】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/itertoolz.py\n+++ b/toolz/itertoolz.py\n@@ -732,7 +732,7 @@\n         try:\n             # If seq defines __len__, then\n             # we can quickly calculate where no_pad starts\n-            yield prev[:len(seq) % n - 1]\n+            yield prev[:len(seq) % n]\n         except TypeError:\n             # Get first index of no_pad without using .index()\n             # https://github.com/pytoolz/toolz/issues/387\nEOF"
+          }
+        },
+        "partition_all 最后一组的截断位置去掉多减的 1。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-005】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/dicttoolz.py\n+++ b/toolz/dicttoolz.py\n@@ -242,7 +242,7 @@\n     return update_in(d, keys, lambda x: value, value, factory)\n \n \n-def update_in(d, keys, func, default=0, factory=dict):\n+def update_in(d, keys, func, default=None, factory=dict):\n     \"\"\" Update value in a (potentially) nested dictionary\n \n     inputs:\nEOF"
+          }
+        },
+        "update_in 的 default 默认值改回 None。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-006】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/itertoolz.py\n+++ b/toolz/itertoolz.py\n@@ -363,7 +363,7 @@\n     >>> list(take_nth(2, [10, 20, 30, 40, 50]))\n     [10, 30, 50]\n     \"\"\"\n-    return itertools.islice(seq, 1, None, n)\n+    return itertools.islice(seq, 0, None, n)\n \n \n def first(seq):\nEOF"
+          }
+        },
+        "take_nth 的起点改回 0。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-007】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/itertoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/itertoolz.py\n+++ b/toolz/itertoolz.py\n@@ -978,7 +978,7 @@\n     See also:\n         heapq.nlargest\n     \"\"\"\n-    if key is not None and callable(key):\n+    if key is not None and not callable(key):\n         key = getter(key)\n     return tuple(heapq.nlargest(k, seq, key=key))\n \nEOF"
+          }
+        },
+        "topk 只在 key 不可调用时才转成 getter。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：toolz-008】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "toolz/dicttoolz.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/toolz/dicttoolz.py\n+++ b/toolz/dicttoolz.py\n@@ -55,7 +55,7 @@\n     See Also:\n         merge\n     \"\"\"\n-    if len(dicts) == 1 and isinstance(dicts[0], Mapping):\n+    if len(dicts) == 1 and not isinstance(dicts[0], Mapping):\n         dicts = dicts[0]\n     factory = _get_factory(merge_with, kwargs)\n \nEOF"
+          }
+        },
+        "merge_with 判断参数是否为字典列表的条件补回 not。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：inflection-001】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/inflection/__init__.py\n+++ b/inflection/__init__.py\n@@ -257,7 +257,7 @@\n     return \"{}{}\".format(number, ordinal(number))\n \n \n-def parameterize(string: str, separator: str = '_') -> str:\n+def parameterize(string: str, separator: str = '-') -> str:\n     \"\"\"\n     Replace special characters in a string so that it may be used as part of a\n     'pretty' URL.\nEOF"
+          }
+        },
+        "parameterize 的 separator 默认值改回 '-'。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：inflection-002】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/inflection/__init__.py\n+++ b/inflection/__init__.py\n@@ -411,7 +411,7 @@\n \n     \"\"\"\n     word = re.sub(r\"([A-Z]+)([A-Z][a-z])\", r'\\1_\\2', word)\n-    word = re.sub(r\"([a-z])([A-Z])\", r'\\1_\\2', word)\n+    word = re.sub(r\"([a-z\\d])([A-Z])\", r'\\1_\\2', word)\n     word = word.replace(\"-\", \"_\")\n     return word.lower()\n \nEOF"
+          }
+        },
+        "underscore 的正则把数字也算进前一个字符。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：coder】",
+        "【任务：inflection-003】"
+      ],
+      "replies": [
+        {
+          "tool": "read_file",
+          "args": {
+            "path": "inflection/__init__.py"
+          }
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "git apply <<'EOF'\n--- a/inflection/__init__.py\n+++ b/inflection/__init__.py\n@@ -297,7 +297,7 @@\n         'CamelOctopi'\n \n     \"\"\"\n-    if not word or word in UNCOUNTABLES:\n+    if not word or word.lower() in UNCOUNTABLES:\n         return word\n     else:\n         for rule, replacement in PLURALS:\nEOF"
+          }
+        },
+        "pluralize 查不可数名词表前先转小写。"
+      ]
     }
   ]
 }
