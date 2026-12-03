@@ -70,7 +70,7 @@ class StubAgent:
             raise tianshu.TianshuError(self.fail, "失败了")
         h = f"seg:{len(self.segs)}"
         self.segs[h] = f"{name} 的输出 {len(self.segs)}\n"
-        return {"handle": h}
+        return {"handle": h, "exit_code": self.exit_codes.pop(0) if getattr(self, "exit_codes", None) else 0}
 
 
 def reply(text="", call=None):
@@ -142,6 +142,12 @@ def test_code_executor_uses_bash_tool():
     slow = ta.TianshuCodeExecutor(StubAgent([], fail=504))
     r = asyncio.run(slow.execute_code_blocks([CodeBlock(code="sleep 999", language="bash")], CancellationToken()))
     assert r.exit_code == 124 and "504" in r.output
+    # 命令跑完但退出码非零（tianshud 回 200 带 exit_code）：输出照给，后面的代码块不再执行
+    failing = StubAgent([])
+    failing.exit_codes = [2]
+    blocks = [CodeBlock(code="exit 2", language="sh"), CodeBlock(code="ls", language="sh")]
+    r = asyncio.run(ta.TianshuCodeExecutor(failing).execute_code_blocks(blocks, CancellationToken()))
+    assert r.exit_code == 2 and r.output == "bash 的输出 0\n" and len(failing.tool_calls) == 1
 
 
 def test_executor_output_not_repeated_in_next_message():

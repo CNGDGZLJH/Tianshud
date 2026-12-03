@@ -82,7 +82,7 @@
   - `{"op": "compress"}`：超预算时按算法 6.1 压缩，没超什么也不做。模型调用前 tianshud 也会自动压。压缩了会发 `ctx.compressed` 事件，`data` 是 `{"before", "after", "steps", "version"}`。
 - `GET /v1/agents/{id}/ctx`（表 2.1 之外加的）→ `{"agent", "version", "budget", "tokens", "blobs", "segments": [{"id", "kind", "role", "owner", "tokens", "refs", "taint", "full"}]}`，段按拼 prompt 的顺序，`full` 是存根指向的完整段。Agent 自己能看；不带 `X-Agent-Id` 的 root 客户端也能看（`tsctl ctx ID`）。
 - `POST /v1/agents` 带 `parent` 时默认按引用继承父 Agent 的视图，`"inherit_ctx": false` 时不继承。
-- 工具调用的回复多了 `swapped`：`{"handle", "swapped"}`。输出超过 2000 token 时 `swapped` 为 true，`handle` 是存根，完整内容用内置工具 `ctx_read` 按行读：`POST /v1/agents/{id}/tool` `{"name": "ctx_read", "args": {"id": 完整段 ID, "start": 1, "end": 50}}`。SDK 里是 `ctx.read(id, start, end)`。
+- 工具调用的回复多了 `swapped` 和 `exit_code`：`{"handle", "swapped", "exit_code"}`。命令跑完但退出码非零（测试没过、补丁打不上）时也回 200，输出（标准输出加标准错误）照样存段，`exit_code` 是命令的退出码，调用方按它判断成败；审计和 `tool.call` 事件的 `outcome` 是 `nonzero`。沙箱本身出错仍回 500，超时回 504。输出超过 2000 token 时 `swapped` 为 true，`handle` 是存根，完整内容用内置工具 `ctx_read` 按行读：`POST /v1/agents/{id}/tool` `{"name": "ctx_read", "args": {"id": 完整段 ID, "start": 1, "end": 50}}`。SDK 里是 `ctx.read(id, start, end)`。
 
 ## 数据结构
 

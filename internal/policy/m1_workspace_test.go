@@ -64,4 +64,13 @@ func TestM1RoleWorkspace(t *testing.T) {
 	if _, err := ex.RunTool(context.Background(), "a", "tester", "bash", map[string]any{"cmd": patch}); err == nil {
 		t.Fatal("tester can patch")
 	}
+	// 测试没过、补丁打不上：不算执行失败，按非零退出码返回输出，调用方能把日志交出去。
+	res, err := ex.RunTool(context.Background(), "a", "tester", "bash", map[string]any{"cmd": "python3 - <<'EOF'\nfrom humanize.demo import value\nassert value == 3, 'value is %d' % value\nEOF"})
+	if err != nil || res.ExitCode != 1 || !strings.Contains(string(res.Stdout), "value is 2") {
+		t.Fatalf("测试失败的结果 %+v, %v", res, err)
+	}
+	res, err = ex.RunTool(context.Background(), "a", "coder", "bash", map[string]any{"cmd": patch})
+	if err != nil || res.ExitCode == 0 || !strings.Contains(string(res.Stdout), "patch does not apply") {
+		t.Fatalf("重复打补丁的结果 %+v, %v", res, err)
+	}
 }
