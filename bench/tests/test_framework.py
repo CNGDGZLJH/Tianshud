@@ -194,15 +194,15 @@ def fake_results(path: Path) -> None:
         w.writerows(rows)
 
 
-def test_plots_make_all(tmp_path):
+def test_plots_make_all(tmp_path, monkeypatch):
     pytest.importorskip("matplotlib")
-    sys.path.insert(0, str(BENCH / "plots"))
-    import common
+    monkeypatch.syspath_prepend(str(BENCH / "plots"))
     import make_all
+    import plotkit
 
     src = tmp_path / "results.csv"
     fake_results(src)
-    assert all(r.get("status") == "ok" for r in common.load(src, "E2"))  # 失败的运行不进图
+    assert all(r.get("status") == "ok" for r in plotkit.load(src, "E2"))  # 失败的运行不进图
     figs = tmp_path / "figs"
     assert make_all.main(["--csv", str(src), "--out", str(figs)]) == 0
     names = {p.stem for p in figs.glob("*.png")}
@@ -214,14 +214,35 @@ def test_plots_make_all(tmp_path):
     assert make_all.main(["--csv", str(empty), "--out", str(tmp_path / "none")]) == 0
 
 
-def test_stats_helpers():
+def test_stats_helpers(monkeypatch):
     pytest.importorskip("matplotlib")
-    sys.path.insert(0, str(BENCH / "plots"))
-    import common
+    monkeypatch.syspath_prepend(str(BENCH / "plots"))
+    import plotkit
 
-    assert common.stat([1, 2, 3, None]) == (2, 1.0, 3)
+    assert plotkit.stat([1, 2, 3, None]) == (2, 1.0, 3)
     rows = [{"seed": "1", "success": "1"}, {"seed": "1", "success": "0"}, {"seed": "2", "success": "1"}]
-    mean, std, n = common.rate_by_seed(rows)
+    mean, std, n = plotkit.rate_by_seed(rows)
     assert (mean, n) == (0.75, 2) and std > 0
-    assert common.sort_numeric(["100", "10", "50"]) == ["10", "50", "100"]
-    assert common.colors(3)[-1] == common.MAIN
+    assert plotkit.sort_numeric(["100", "10", "50"]) == ["10", "50", "100"]
+    assert plotkit.colors(3)[-1] == plotkit.MAIN
+
+
+def test_machine_info_commit_from_env(monkeypatch):
+    """不在 git 仓库里时，git_commit 取 TIANSHU_GIT_COMMIT（12.03 预跑时 rsync 到虚拟机，meta.json 里提交号是空的）。"""
+    monkeypatch.setattr(run, "REPO", Path("/"))
+    monkeypatch.setenv("TIANSHU_GIT_COMMIT", "abc1234")
+    info = run.machine_info()
+    assert info["git_commit"] == "abc1234" and info["git_dirty"] is None
+
+
+def test_e5_plot_without_tokens(monkeypatch):
+    """tokens 列全空时（天枢这边还没填），E5 只画字节数，不报错。"""
+    pytest.importorskip("matplotlib")
+    monkeypatch.syspath_prepend(str(BENCH / "plots"))
+    import E5_bytes
+    import plotkit
+
+    plotkit.setup()
+    rows = [{"config": c, "bytes": b, "tokens": "", "status": "ok"} for c, b in (("B0", "8685"), ("tianshu", "886"))]
+    fig = E5_bytes.draw(rows)
+    assert len(fig.axes) == 1

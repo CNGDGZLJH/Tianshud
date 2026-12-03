@@ -79,9 +79,11 @@ def machine_info() -> dict:
     mem_kb = next((ln.split()[1] for ln in _read("/proc/meminfo").splitlines() if ln.startswith("MemTotal")), "")
     cpuinfo = _read("/proc/cpuinfo").splitlines()
     cpu = next((ln.split(":", 1)[1].strip() for ln in cpuinfo if ln.startswith("model name")), "")
+    # 代码目录不带 .git 时（比如 rsync 到虚拟机）取不到提交号，就用 TIANSHU_GIT_COMMIT 传进来，图才追溯得到提交
+    commit = sh("git", "rev-parse", "HEAD")
     return {
-        "git_commit": sh("git", "rev-parse", "HEAD"),
-        "git_dirty": bool(sh("git", "status", "--porcelain")),
+        "git_commit": commit or os.environ.get("TIANSHU_GIT_COMMIT", ""),
+        "git_dirty": bool(sh("git", "status", "--porcelain")) if commit else None,
         "kernel": platform.release(),
         "os": _read("/etc/os-release").split("PRETTY_NAME=")[-1].split("\n")[0].strip('"'),
         "machine": platform.machine(),
