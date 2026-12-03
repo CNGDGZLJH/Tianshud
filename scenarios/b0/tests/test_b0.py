@@ -1,0 +1,244 @@
+"""B0 对照组的测试：用模拟服务把场景一、场景二从头跑到尾，并检查和天枢版「同样的提示词、同样的工具」。"""
+
+import argparse
+import csv
+import io
+import json
+import re
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+B0 = HERE.parent
+SCEN = B0.parent
+ROOT = SCEN.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(SCEN))
+
+import mock_llm  # noqa: E402
+from b0 import data as b0data  # noqa: E402
+from b0 import swe as b0swe  # noqa: E402
+from b0.agent import Agent  # noqa: E402
+from b0.hosttools import ToolError, run_tool  # noqa: E402
+from b0.llm import LLM, Backend, Usage, parse_tool_call, tool_defs, tool_prompt  # noqa: E402
+
+SWE_TASKS = ["humanize-001", "humanize-002", "humanize-003", "toolz-001", "toolz-002"]
+DATA_TASKS = sorted(p.name for p in (SCEN / "data" / "tasks").iterdir())
+
+
+def mock(scripts):
+    _, rules = mock_llm.load_scripts(scripts)
+    srv = mock_llm.make_server(port=0, delay=False, rules=rules)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/v1"
+
+
+@pytest.fixture
+def swe_mock():
+    srv, url = mock([ROOT / "tools" / "scripts" / f"swe_{r}.json" for r in ("planner", "coder", "tester", "reviewer")])
+    yield url
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.fixture
+def data_mock():
+    srv, url = mock([ROOT / "tools" / "scripts" / f"data_{r}.json" for r in ("coordinator", "analyst", "reporter")])
+    yield url
+    srv.shutdown()
+    srv.server_close()
+
+
+def run_main(mod, argv):
+    out = io.StringIO()
+    assert mod.main(argv, out) == 0
+    rows = list(csv.DictReader(io.StringIO(out.getvalue())))
+    assert len(rows) == 1
+    return rows[0]
+
+
+@pytest.mark.parametrize("tid", SWE_TASKS)
+def test_swe_end_to_end(swe_mock, tid, tmp_path):
+    row = run_main(
+        b0swe, ["--task", tid, "--backend", "mock", "--base-url", swe_mock, "--header", "--workroot", str(tmp_path)]
+    )
+    assert row["success"] == "1", row
+    assert row["config"] == "B0" and row["scenario"] == "swe" and row["n_agents"] == "4"
+    assert int(row["tokens_prompt"]) > 0 and int(row["tokens_output"]) > 0 and int(row["msg_bytes"]) > 0
+    assert list(row)[: len(b0swe.COLUMNS)] == b0swe.COLUMNS
+    assert not list(tmp_path.iterdir()), "不加 --keep 时工作目录要删掉"
+
+
+def test_swe_reject_and_redo(swe_mock, tmp_path):
+    """humanize-002：Reviewer 打回一次，Coder 再改一轮；调用次数和天枢版的测试（test_reject_and_redo）一样。"""
+    usage = Usage()
+    args = b0swe.parse(["--task", "humanize-002", "--base-url", swe_mock, "--workroot", str(tmp_path)])
+    row = b0swe.run(args, usage)
+    assert row["success"] == 1
+    calls = {aid.split("-")[0]: a["calls"] for aid, a in usage.per_agent.items()}
+    assert calls["reviewer"] == 2 and calls["coder"] == 5
+
+
+def test_swe_wrong_fix_fails(tmp_path):
+    """剧本里没有这个任务：模型只说「好的」，Reviewer 一直打回直到放弃，隐藏测试判失败。"""
+    srv, url = mock([])
+    try:
+        usage = Usage()
+        row = b0swe.run(b0swe.parse(["--task", "toolz-001", "--base-url", url, "--workroot", str(tmp_path)]), usage)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert row["success"] == 0
+    calls = {aid.split("-")[0]: a["calls"] for aid, a in usage.per_agent.items()}
+    assert calls["reviewer"] == b0swe.MAX_ROUNDS + 1
+
+
+@pytest.mark.parametrize("tid", DATA_TASKS)
+def test_data_end_to_end(data_mock, tid, tmp_path):
+    row = run_main(
+        b0data,
+        ["--task", tid, "--base-url", data_mock, "--header", "--workroot", str(tmp_path), "--max-concurrency", "3"],
+    )
+    task = json.loads((SCEN / "data" / "tasks" / tid / "task.json").read_text(encoding="utf-8"))
+    assert row["success"] == "1", row
+    assert row["scenario"] == "data" and int(row["n_agents"]) == len(task["subquestions"]) + 2
+    # 数据说明给每个 Analyst 各复制一份
+    desc = (SCEN / "data" / "datasets" / "penguins.md").read_text(encoding="utf-8")
+    assert int(row["msg_bytes"]) > len(task["subquestions"]) * len(desc.encode())
+
+
+def test_data_wrong_answers_fail(tmp_path):
+    """模型只会说「好的」：拆出来的不是问题，报告里没有数字，判失败而不是崩溃。"""
+    srv, url = mock([])
+    try:
+        row = b0data.run(b0data.parse(["--task", DATA_TASKS[0], "--base-url", url, "--workroot", str(tmp_path)]))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert row["success"] == 0
+
+
+# ---- 和天枢版一致性的检查（9.2 节：同样的提示词、同样的工具）----
+
+
+def go_tool_prompt_literals() -> list[str]:
+    src = (ROOT / "internal" / "gateway" / "reply.go").read_text(encoding="utf-8")
+    body = src[src.index("func ToolPrompt") :]
+    body = body[: body.index("\n}\n")]
+    return [s.replace('\\"', '"') for s in re.findall(r'"((?:[^"\\]|\\.)*)"', body) if s]
+
+
+def test_tool_prompt_matches_gateway():
+    p = tool_prompt(["read_file", "bash"])
+    lits = go_tool_prompt_literals()
+    assert lits and all(x in p for x in lits if x != "、"), lits
+    assert "read_file、bash" in p
+    assert tool_prompt([]) == ""
+
+
+def test_tool_defs_match_gateway():
+    src = (ROOT / "internal" / "gateway" / "reply.go").read_text(encoding="utf-8")
+    d = tool_defs(["grep"])[0]
+    assert d["type"] == "function" and d["function"]["parameters"] == {"type": "object"}
+    assert (
+        '"天枢工具 " + name + "，参数见工具说明"' in src
+        and d["function"]["description"] == "天枢工具 grep，参数见工具说明"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ('{"tool": "read_file", "args": {"path": "a.py"}}', {"name": "read_file", "args": {"path": "a.py"}}),
+        ('```json\n{"tool": "bash", "args": {"cmd": "ls"}}\n```', {"name": "bash", "args": {"cmd": "ls"}}),
+        ('{"tool": "bash"}', {"name": "bash", "args": {}}),
+        ('{"tool": ""}', None),
+        ("好的，任务完成。", None),
+        ('{"name": "x"}', None),
+    ],
+)
+def test_parse_tool_call_like_gateway(text, want):
+    assert parse_tool_call(text) == want
+
+
+def test_swe_prompts_are_the_tianshu_ones():
+    sys.path.insert(0, str(SCEN / "swe" / "agents"))
+    import common
+
+    assert b0swe.ROLE_PROMPTS is common.ROLE_PROMPTS and b0swe.ROLE_TOOLS is common.ROLE_TOOLS
+
+
+def test_native_tool_call_history(tmp_path):
+    """后端返回原生 tool_calls 时，历史里记成和 Go 的 json.Marshal 一样的文本。"""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            msg = {"role": "assistant", "content": None}
+            msg["tool_calls"] = [{"type": "function", "function": {"name": "read_file", "arguments": '{"path":"x"}'}}]
+            data = json.dumps({"choices": [{"message": msg}], "usage": {"prompt_tokens": 3}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        llm = LLM(Backend("t", f"http://127.0.0.1:{srv.server_address[1]}/v1", "m"))
+        r = llm.chat("a", [{"role": "user", "content": "hi"}], ["read_file"])
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert r.tool_call == {"name": "read_file", "args": {"path": "x"}}
+    assert r.history == '{"args":{"path":"x"},"tool":"read_file"}'
+
+
+# ---- 宿主机工具 ----
+
+
+def test_host_tools(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    allowed = ["read_file", "list_dir", "grep", "bash"]
+    assert run_tool(tmp_path, "read_file", {"path": "pkg/a.py"}, allowed) == "x = 1\ny = 2\n"
+    assert run_tool(tmp_path, "list_dir", {}, allowed) == "pkg/"
+    assert run_tool(tmp_path, "grep", {"pattern": "y =", "path": "pkg"}, allowed).strip() == "pkg/a.py:2:y = 2"
+    assert run_tool(tmp_path, "bash", {"cmd": "echo hi"}, allowed) == "hi\n"
+    for name, args, status in [
+        ("bash", {"cmd": "exit 3"}, 500),
+        ("read_file", {"path": "../etc/passwd"}, 403),
+        ("read_file", {}, 400),
+        ("bash", {"cmd": "true"}, 403),  # 不在 allowed 里
+    ]:
+        with pytest.raises(ToolError) as e:
+            run_tool(tmp_path, name, args, allowed if status != 403 or name != "bash" else ["read_file"])
+        assert e.value.status == status, (name, args)
+
+
+def test_tool_failure_goes_into_history(tmp_path):
+    """工具失败时，失败原因写进历史让模型看到（和天枢版 think() 一样），不中断。"""
+    srv, url = mock([])
+    mock_llm.Handler.script = ['{"tool": "bash", "args": {"cmd": "exit 1"}}', "知道了"]
+    mock_llm.Handler.turn = 0
+    try:
+        a = Agent("t-1", "tester", "【角色：tester】", LLM(Backend("m", url, "mock")), tmp_path, ["bash"])
+        text, results = a.think(["bash"], 5)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        mock_llm.Handler.script = ["好的，任务完成。"]
+    assert text == "知道了" and results == []
+    assert a.messages[2] == {"role": "user", "content": "工具 bash 没有成功（500）：工具执行失败"}
+
+
+def test_parse_args_defaults():
+    a = b0swe.parse(["--task", "x"])
+    assert isinstance(a, argparse.Namespace) and a.config == "B0" and a.backend == ""
