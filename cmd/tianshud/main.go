@@ -191,6 +191,11 @@ func run(cfgPath string, inputs []string) error {
 		return err
 	}
 	defer closeTools()
+	stopBPF, err := startBPF(cfg, st, srv.Events) // 设了 TIANSHU_BPF_PIN 才接 eBPF
+	if err != nil {
+		return err
+	}
+	defer stopBPF()
 	// 上下文段和视图落盘在数据目录的 ctx/ 下（6.9 节第 1、2 步），没人引用的段过了宽限期后台回收。
 	ctxm, err := ctxmgr.Open(filepath.Join(cfg.DataDir, "ctx"))
 	if err != nil {

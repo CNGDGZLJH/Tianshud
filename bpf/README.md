@@ -11,6 +11,10 @@ eBPF 程序（C，CO-RE）。调度策略 `sched_tianshu.bpf.c` 归刘金河（�
 - 不引入 cilium/ebpf 和 bpf2go：程序由系统自带的 bpftool 加载、挂接并固定在 bpffs 上
   （`bpftool prog loadall OBJ DIR/progs pinmaps DIR/maps autoattach`），Go 侧 `internal/obs/ebpf` 只用 `x/sys/unix`
   发 bpf(2) 写表、mmap 读 ring buffer。openEuler 24.03 没有 libbpf-devel，`tianshu_bpf.h` 里自己声明了用到的那几个辅助函数。
+- 接上 tianshud：运维 `sudo bin/tsbpf load` 以后，tianshud 带环境变量 `TIANSHU_BPF_PIN=/sys/fs/bpf/tianshu` 启动，
+  就会每 0.5 秒把活着的 Agent 的 cgroup 加进受管表（终态的移出），启动时按全部能力表的 `fs.never` 填禁止表、
+  `network.egress` 解析成 IPv4 填放行表，内核事件发成 `kernel.*`（`GET /v1/events`、观测面板可见，带 Agent ID）。
+  不设这个变量时 tianshud 和原来完全一样，自己也不需要 bpftool。代码 `internal/obs/ebpf/bridge_linux.go`、`cmd/tianshud/bpf.go`。
 - 命令行 `bin/tsbpf`（root）：`load`、`unload`、`manage CGROUP`、`deny PATH`、`allow IPv4`、`watch`，见 `cmd/tsbpf/main.go`。
 
 ## 程序
@@ -42,5 +46,5 @@ sudo scripts/bpf-overhead.sh                                  # 第 8 章验收�
 - `managed` 只认 Agent 自己的 cgroup，不认它下面再建的子 cgroup（工具调用的子 cgroup 要另外 `manage`）。
 - `deny_inode` 按加入那一刻的 inode 认：文件被删掉重建会换 inode，要重新 `deny`；目录只在加入时展开一次。
 - 只拦 `connect`：UDP 的 `sendto` 不经过 `socket_connect`，没有拦。
-- tianshud 还没有自动接上：派生 Agent 时自动 `manage`、按能力表 `fs.never` 和 `network.egress` 填表、把事件并进审计和面板，
-  都还要在 `cmd/tianshud`（刘金河）里接，现在靠 `tsbpf` 手工做。
+- `deny_inode`、`allow_v4` 是全局表：取全部角色 `fs.never`、`network.egress` 的并集；`**/.env` 这类通配规则表达不了，跳过（留给 Runtime 层和 L1）。
+- 拒绝事件现在只发到事件流，还没写进 `tool-audit.jsonl`。
