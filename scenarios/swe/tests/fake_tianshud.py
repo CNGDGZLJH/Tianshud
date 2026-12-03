@@ -1,4 +1,4 @@
-"""假的 tianshud：只为场景一的测试和演示，在 Unix socket 上实现场景一用到的那部分接口。
+"""假的 tianshud：只为场景一、场景三的测试和演示，在 Unix socket 上实现场景用到的那部分接口。
 
 真的 tianshud 还没接通 /llm、/ctx、bash 等工具和「任务启动 Agent 程序」之前，用它把
 run.py 和四个角色从头到尾跑通，检查角色之间的协作和剧本。它**不是** tianshud 的替代品：
@@ -8,6 +8,9 @@ run.py 和四个角色从头到尾跑通，检查角色之间的协作和剧本�
 （工具失败 500、黑板版本冲突 409、recv 超时 408、wait 超时 408、未实现 501），
 ACB 和任务的 JSON 字段名。场景一需要、真 tianshud 还没有的约定，见 scenarios/swe/README.md
 的「接入 tianshud 还差什么」。
+
+任务依赖（场景三用）：带 deps 的任务先是 PENDING，依赖全部 DONE 才启动；依赖失败的任务一直
+PENDING（真 tianshud 的调度器也不会启动它）。没有准入和优先级，依赖满足就立刻启动。
 
 用法（演示）：python3 scenarios/swe/tests/fake_tianshud.py --sock /tmp/ts.sock --llm http://127.0.0.1:8900/v1
 负责人：安南。
@@ -54,6 +57,7 @@ class State:
         self.subs: dict[str, set] = {}
         self.board: dict[str, tuple] = {}
         self.transitions: list[tuple[str, str, str, str]] = []
+        self.starts: dict[str, tuple[str, list[str], str]] = {}  # 还没启动的任务：(角色, argv, 工作目录)
         self.seq = 0
 
     def next(self, prefix: str) -> str:
@@ -113,9 +117,38 @@ class State:
             a["exit_reason"] = "done" if code == 0 else "crash"
             self.transit(aid, "EXITED" if code == 0 else "FAILED", a["exit_reason"])
             for t in self.tasks.values():
-                if t.get("agent_id") == aid and t["state"] == "RUNNING":
+                # agent_id 可能还没回填（进程退得太快），按 Agent 的 task_id 认
+                mine = t.get("agent_id") == aid or (not t.get("agent_id") and t["id"] == a["task_id"])
+                if mine and t["state"] == "RUNNING":
                     t["state"] = "DONE" if code == 0 else "FAILED"
             self.cv.notify_all()
+        self.start_ready()
+
+    def start_ready(self) -> None:
+        """启动依赖都已 DONE 的 PENDING 任务；启动的任务结束后会再调一次。"""
+        while True:
+            with self.cv:
+                ready = [
+                    tid
+                    for tid, t in self.tasks.items()
+                    if t["state"] == "PENDING"
+                    and all(self.tasks.get(d, {}).get("state") == "DONE" for d in t.get("deps") or [])
+                ]
+                for tid in ready:
+                    self.tasks[tid]["state"] = "RUNNING"
+            if not ready:
+                return
+            for tid in ready:
+                role, argv, wd = self.starts.pop(tid)
+                try:
+                    a = self.spawn(role, argv, task_id=tid, workdir=wd)
+                except HTTPError:
+                    with self.cv:
+                        self.tasks[tid]["state"] = "FAILED"
+                        self.cv.notify_all()
+                    continue
+                with self.cv:
+                    self.tasks[tid]["agent_id"] = a["id"]
 
     def kill_all(self) -> None:
         for p in list(self.procs.values()):
@@ -314,13 +347,18 @@ class Handler(BaseHTTPRequestHandler):
             tid = body.get("id") or st.next("t-")
             if tid in st.tasks:
                 raise HTTPError(409, f"task {tid} exists")
+            for d in body.get("deps") or []:
+                if d not in st.tasks:
+                    raise HTTPError(400, f"unknown dep {d}")
+            argv = body.get("program") or []
+            if not argv:
+                raise HTTPError(400, "cmd/program is required")
             t = {k: body.get(k) for k in ("role", "prompt", "deps", "parent")}
-            t.update(id=tid, state="RUNNING", agent_id="")
+            t.update(id=tid, state="PENDING", agent_id="")
             st.tasks[tid] = t
-        argv = body.get("program") or []
-        a = st.spawn(body.get("role", ""), argv, task_id=tid, workdir=body.get("workdir", ""))
+            st.starts[tid] = (body.get("role", ""), argv, body.get("workdir", ""))
+        st.start_ready()
         with st.cv:
-            t["agent_id"] = a["id"]
             return dict(t)
 
     def wait(self, aid: str, timeout: float) -> dict:
