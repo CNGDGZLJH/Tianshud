@@ -1,0 +1,17 @@
+# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+id: E7
+title: 开销
+owner: 安南
+scenario: standalone
+hypothesis: "陷入 tianshud 的一次空操作在百微秒量级，相对模型调用（秒级）可以忽略；eBPF 探针的开销很小"
+metrics: [latency_us, makespan_s]
+# 第一部分：空操作系统调用的延迟（bench/e7_noop.py）。跑之前先以 root 起 tianshud（make run），
+# baseline 是同样走 SDK 和 Unix socket、但服务端什么都不做的下限。
+# 第二部分「开关 eBPF 探针时场景的总时间差」等王浩的 bpf/obs.bpf.c 接上后，在 grid 里加 probe-off、probe-on 两档。
+runner:
+  cmd: [python3, bench/e7_noop.py, --mode, "{mode}", --n, "5000"]
+  timeout_s: 600
+grid:
+  baseline: {mode: baseline}
+  tianshud: {mode: api}
+seeds: [1, 2, 3, 4, 5]

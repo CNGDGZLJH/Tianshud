@@ -102,3 +102,16 @@ def test_output_length_marker(server):
     assert r["usage"]["completion_tokens"] == 37
     r = chat(server, [{"role": "user", "content": "【输出：5】"}, {"role": "user", "content": "这次不带"}])
     assert r["choices"][0]["message"]["content"] in ("第一句", "第二句")
+
+
+def test_prefix_cache_lru_capacity():
+    """--cache-blocks 给了容量时按 LRU 淘汰，最久没用的前缀不再命中。"""
+    import mock_llm
+
+    c = mock_llm.PrefixCache(capacity=2)
+    a, b = "a" * mock_llm.CHUNK, "b" * mock_llm.CHUNK
+    c.hits(a)
+    assert c.hits(a)[0] > 0
+    c.hits(b)
+    c.hits(b + b)  # 第三块挤掉最久没用的 a
+    assert c.hits(a)[0] == 0

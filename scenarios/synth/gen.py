@@ -59,6 +59,7 @@ class Config:
     fault_mix: dict = field(default_factory=lambda: {"crash": 0.5, "oom": 0.3, "hang": 0.2})
     oom_mb: int = 2048  # 内存超限故障申请到多少 MB 为止；要大于 tianshud 给的内存配额才会触发 OOM
     hang_s: float = 600.0  # 卡死故障睡多久
+    fault_repeat: int = 1  # 同一节点前几次运行注入故障：1 = 只在第一次（重启后能恢复），0 = 每次都注入
 
 
 PRESETS = {

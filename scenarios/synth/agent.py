@@ -99,6 +99,21 @@ def do_tool(t: dict) -> None:
         raise ValueError(f"不认识的工具动作 {t['kind']!r}")
 
 
+def fault_due(node_id: str, cfg: dict, workdir: Path | None = None) -> bool:
+    """这次运行该不该注入故障。
+
+    次数记在工作目录的计数文件里（tianshud 重启 Agent 时沿用原来的工作目录）。
+    fault_repeat 次以内注入，0 表示每次都注入；老负载文件没有这个字段，按 1 算。
+    """
+    limit = cfg.get("fault_repeat", 1)
+    mark = (workdir or Path.cwd()) / f".synth-fault-{node_id}"
+    fired = int(mark.read_text()) if mark.exists() else 0
+    if limit and fired >= limit:
+        return False
+    mark.write_text(str(fired + 1))
+    return True
+
+
 def inject(fault: dict, cfg: dict) -> None:
     """注入故障。正常情况下不会返回。"""
     print(json.dumps({"fault": fault["kind"], "step": fault["step"]}), flush=True)
@@ -132,7 +147,7 @@ def main(argv=None) -> int:
     fault = node.get("fault")
     log = []
     for i, s in enumerate(node["steps"]):
-        if fault and fault["step"] == i:
+        if fault and fault["step"] == i and fault_due(node["id"], w["config"]):
             inject(fault, w["config"])
         ctx.append("user", step_prompt(w, node, i))
         t0 = time.monotonic()
