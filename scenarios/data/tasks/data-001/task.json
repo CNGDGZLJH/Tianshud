@@ -1,0 +1,73 @@
+{
+  "id": "data-001",
+  "dataset": "penguins",
+  "question": "三种企鹅（Adelie、Chinstrap、Gentoo）的体型有什么差别？哪一种最大？",
+  "subquestions": [
+    "每个物种的平均体重（克）是多少？",
+    "每个物种的平均鳍长（毫米）是多少？",
+    "每个物种的平均喙长和平均喙深（毫米）各是多少？"
+  ],
+  "expected": [
+    {
+      "sub": 1,
+      "label": "Adelie 平均体重（克）",
+      "value": 3700.66
+    },
+    {
+      "sub": 1,
+      "label": "Chinstrap 平均体重（克）",
+      "value": 3733.09
+    },
+    {
+      "sub": 1,
+      "label": "Gentoo 平均体重（克）",
+      "value": 5076.02
+    },
+    {
+      "sub": 2,
+      "label": "Adelie 平均鳍长（毫米）",
+      "value": 189.95
+    },
+    {
+      "sub": 2,
+      "label": "Chinstrap 平均鳍长（毫米）",
+      "value": 195.82
+    },
+    {
+      "sub": 2,
+      "label": "Gentoo 平均鳍长（毫米）",
+      "value": 217.19
+    },
+    {
+      "sub": 3,
+      "label": "Adelie 平均喙长（毫米）",
+      "value": 38.79
+    },
+    {
+      "sub": 3,
+      "label": "Adelie 平均喙深（毫米）",
+      "value": 18.35
+    },
+    {
+      "sub": 3,
+      "label": "Chinstrap 平均喙长（毫米）",
+      "value": 48.83
+    },
+    {
+      "sub": 3,
+      "label": "Chinstrap 平均喙深（毫米）",
+      "value": 18.42
+    },
+    {
+      "sub": 3,
+      "label": "Gentoo 平均喙长（毫米）",
+      "value": 47.5
+    },
+    {
+      "sub": 3,
+      "label": "Gentoo 平均喙深（毫米）",
+      "value": 14.98
+    }
+  ],
+  "timeout_s": 600
+}

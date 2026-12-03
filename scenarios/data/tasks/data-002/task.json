@@ -1,0 +1,58 @@
+{
+  "id": "data-002",
+  "dataset": "penguins",
+  "question": "三座岛上的企鹅分布有什么特点？",
+  "subquestions": [
+    "每座岛上一共记录了多少只企鹅？",
+    "每座岛上各有几个物种出现？",
+    "Adelie 企鹅在每座岛上的平均体重（克）是多少？"
+  ],
+  "expected": [
+    {
+      "sub": 1,
+      "label": "Biscoe 记录数",
+      "value": 168.0
+    },
+    {
+      "sub": 1,
+      "label": "Dream 记录数",
+      "value": 124.0
+    },
+    {
+      "sub": 1,
+      "label": "Torgersen 记录数",
+      "value": 52.0
+    },
+    {
+      "sub": 2,
+      "label": "Biscoe 物种数",
+      "value": 2.0
+    },
+    {
+      "sub": 2,
+      "label": "Dream 物种数",
+      "value": 2.0
+    },
+    {
+      "sub": 2,
+      "label": "Torgersen 物种数",
+      "value": 1.0
+    },
+    {
+      "sub": 3,
+      "label": "Biscoe 的 Adelie 平均体重（克）",
+      "value": 3709.66
+    },
+    {
+      "sub": 3,
+      "label": "Dream 的 Adelie 平均体重（克）",
+      "value": 3688.39
+    },
+    {
+      "sub": 3,
+      "label": "Torgersen 的 Adelie 平均体重（克）",
+      "value": 3706.37
+    }
+  ],
+  "timeout_s": 600
+}
