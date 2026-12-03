@@ -142,6 +142,17 @@ def test_crash_blocks_descendants(daemon, tmp_path):
     assert (int(row["n_failed"]), int(row["n_blocked"]), row["n_done"]) == (roots, SMOKE.n_agents - roots, "0")
 
 
+def test_hang_counts_as_timeout(daemon, tmp_path):
+    """第 0 层全部挂住：超时后它们记作超时，下游全部受阻，不能算成 0 失败 0 受阻。"""
+    sock, _ = daemon
+    row = run_once(
+        sock, tmp_path, "--fault-prob", "1.0", "--fault-mix", '{"hang": 1}', "--hang-s", "30", "--timeout", "2"
+    )
+    roots = gen.stats(gen.generate(SMOKE, 5))["widths"][0]
+    assert row["success"] == "0" and row["n_done"] == "0"
+    assert (int(row["n_timeout"]), int(row["n_blocked"])) == (roots, SMOKE.n_agents - roots)
+
+
 def test_fault_fires_only_on_first_runs(tmp_path):
     """重启后沿用工作目录：默认只有第一次运行注入，fault_repeat=0 时每次都注入。"""
     assert agent.fault_due("n1", {}, tmp_path)

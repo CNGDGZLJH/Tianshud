@@ -83,3 +83,27 @@ func TestNativeToolCalls(t *testing.T) {
 		t.Fatalf("坏参数的处理不对：%+v", tc)
 	}
 }
+
+func TestParseToolCallQwen3(t *testing.T) {
+	// 12.03 真模型（Qwen3-8B）的回复：思考块后面连写三个调用，最后一个是 none
+	reply := "<think>\n先读文件，再搜索。\n</think>\n\n" +
+		"{\"tool\": \"read_file\", \"args\": {\"path\": \"repo/calc.py\"}}\n" +
+		"{\"tool\": \"grep\", \"args\": {\"path\": \"repo\", \"pattern\": \"def add\"}}\n" +
+		"{\"tool\": \"none\", \"args\": {\"message\": \"add 做加法\"}}"
+	tc := ParseToolCall(reply)
+	if tc == nil || tc.Name != "read_file" || tc.Args["path"] != "repo/calc.py" {
+		t.Fatalf("应当取第一个调用 read_file，得到 %+v", tc)
+	}
+	for _, s := range []string{
+		"{\"tool\": \"none\", \"args\": {\"message\": \"完成\"}}",
+		"<think>想好了</think>\nadd 函数返回 a + b。",
+		"<think>没写完的思考",
+	} {
+		if tc := ParseToolCall(s); tc != nil {
+			t.Errorf("%q 不应当是工具调用，得到 %+v", s, tc)
+		}
+	}
+	if tc := ParseToolCall("```json\n{\"tool\": \"list_dir\", \"args\": {}}\n```\n后面的话"); tc == nil || tc.Name != "list_dir" {
+		t.Errorf("代码块后面有正文时也应当认出调用，得到 %+v", tc)
+	}
+}

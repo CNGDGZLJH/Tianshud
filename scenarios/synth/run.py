@@ -34,7 +34,18 @@ from collect import COLUMNS  # noqa: E402
 
 import tianshu  # noqa: E402
 
-EXTRA = ["n_agents", "n_done", "n_failed", "n_blocked", "faults", "layers", "fanout", "shared_ratio", "workload"]
+EXTRA = [
+    "n_agents",
+    "n_done",
+    "n_failed",
+    "n_blocked",
+    "faults",
+    "layers",
+    "fanout",
+    "shared_ratio",
+    "workload",
+    "n_timeout",
+]
 POLL_S = 0.2
 DONE, FAILED = "DONE", "FAILED"
 
@@ -121,9 +132,16 @@ def run(args) -> dict:
         def total(k: str) -> int:
             return sum(int((a.get("usage") or {}).get(k) or 0) for a in mine)
 
+        # 超时还没结束的节点（挂住或还没跑完）单独计数，并按失败推算受阻的下游
+        timed_out = {
+            n["id"]
+            for n in w["nodes"]
+            if states[n["id"]] not in (DONE, FAILED) and all(states[d] == DONE for d in n["deps"])
+        }
+        final = {nid: (FAILED if nid in timed_out else s) for nid, s in states.items()}
         n_done = sum(1 for s in states.values() if s == DONE)
         n_failed = sum(1 for s in states.values() if s == FAILED)
-        stuck = blocked(w, states)
+        stuck = blocked(w, final)
         c = w["config"]
         return {
             "exp": args.exp,
@@ -143,12 +161,13 @@ def run(args) -> dict:
             "n_agents": len(states),
             "n_done": n_done,
             "n_failed": n_failed,
-            "n_blocked": len(stuck - {nid for nid, s in states.items() if s in (DONE, FAILED)}),
+            "n_blocked": len(stuck - {nid for nid, s in final.items() if s in (DONE, FAILED)}),
             "faults": sum(1 for n in w["nodes"] if n["fault"]),
             "layers": c["layers"],
             "fanout": c["fanout"],
             "shared_ratio": c["shared_ratio"],
             "workload": gen.digest(w),
+            "n_timeout": len(timed_out),
         }
     finally:
         if not args.keep:
