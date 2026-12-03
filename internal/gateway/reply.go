@@ -12,14 +12,15 @@ type ToolCall struct {
 }
 
 // ParseToolCall 按文本约定从回复正文里解析工具调用（后端没有返回原生 tool_calls 时才用，例如模拟服务）（docs/api.md 的 POST /v1/agents/{id}/llm）：
-// 整个回复（去掉首尾空白，可以包在 ```json 代码块里）是一个 JSON 对象、并且有非空字符串字段 "tool" 时，
-// 视为工具调用 {"tool": 名字, "args": {参数}}；其余一律是普通文本，返回 nil。
+// 回复（去掉首尾空白和开头的 <think>…</think> 思考块，可以包在 ```json 代码块里）以一个 JSON 对象开头、
+// 并且有非空字符串字段 "tool" 时，视为工具调用 {"tool": 名字, "args": {参数}}；其余一律是普通文本，返回 nil。
+// 真模型（Qwen3）常在一条回复里连写几个调用，只取第一个，其余的它下一轮会再要；"tool" 是 none、null 时视为不调工具。
 // 模拟服务和不支持原生 function calling 的后端都按这个格式回复。
 func ParseToolCall(text string) *ToolCall {
-	s := strings.TrimSpace(text)
+	s := strings.TrimSpace(stripThink(text))
 	if rest, ok := strings.CutPrefix(s, "```"); ok {
 		rest = strings.TrimPrefix(rest, "json")
-		if body, ok := strings.CutSuffix(strings.TrimSpace(rest), "```"); ok {
+		if body, _, ok := strings.Cut(rest, "```"); ok {
 			s = strings.TrimSpace(body)
 		}
 	}
@@ -30,13 +31,28 @@ func ParseToolCall(text string) *ToolCall {
 		Tool *string        `json:"tool"`
 		Args map[string]any `json:"args"`
 	}
-	if err := json.Unmarshal([]byte(s), &raw); err != nil || raw.Tool == nil || *raw.Tool == "" {
+	if err := json.NewDecoder(strings.NewReader(s)).Decode(&raw); err != nil || raw.Tool == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(*raw.Tool)) {
+	case "", "none", "null":
 		return nil
 	}
 	if raw.Args == nil {
 		raw.Args = map[string]any{}
 	}
 	return &ToolCall{Name: *raw.Tool, Args: raw.Args}
+}
+
+// stripThink 去掉推理模型写在正文开头的思考块（<think>…</think>），只留后面的正文。没有思考块时原样返回。
+func stripThink(text string) string {
+	if !strings.HasPrefix(strings.TrimSpace(text), "<think>") {
+		return text
+	}
+	if _, after, ok := strings.Cut(text, "</think>"); ok {
+		return after
+	}
+	return text
 }
 
 // toolDefs 把工具名变成 OpenAI 格式的工具声明。能力表里还没有参数的 JSON Schema，
