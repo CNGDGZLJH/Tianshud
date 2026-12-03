@@ -60,7 +60,8 @@ BWRAP = [
     "/",
     "--",
 ]
-CONFIGS = {"L0-host": [], "L1": BWRAP}
+# 对照组也清空环境（和 L1 的 --clearenv 一样），否则继承的 LANG 会让进程多载入 locale 数据，内存不可比
+CONFIGS = {"L0-host": ["/usr/bin/env", "-i", "PATH=/usr/bin"], "L1": BWRAP}
 # 两档都用同样的最小环境启动。L1 的 bwrap 带 --clearenv；对照一档如果继承宿主环境（比如 LANG=zh_CN.UTF-8），
 # sleep 会映射 locale 文件，常驻内存从约 1.3 MB 涨到约 7.8 MB，比进沙箱还大，口径就不一致了。
 ENV = {"PATH": "/usr/bin"}
