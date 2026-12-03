@@ -1,0 +1,9 @@
+role: planner
+sandbox:
+  default: 1
+tools:
+  allow: [grep, list_dir, read_file]
+fs:
+  ro: [/work/repo]
+  never: ["**/.git", "**/.env", "~/.ssh", "~/.aws"]
+audit: full

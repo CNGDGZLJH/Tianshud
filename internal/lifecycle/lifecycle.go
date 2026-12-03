@@ -124,6 +124,9 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
 	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		cmd.Stderr = os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
 		_ = m.cg.Remove(id)
 		return nil, fmt.Errorf("spawn: start: %w", err)
@@ -156,7 +159,9 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 	if cmd.ProcessState != nil {
 		code = cmd.ProcessState.ExitCode()
 	}
-	_ = err
+	if err != nil && os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		fmt.Fprintf(os.Stderr, "agent exit: id=%s generation=%d pid=%d code=%d wait=%v\n", id, gen, cmd.Process.Pid, code, err)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -360,6 +365,9 @@ func (m *Manager) Restart(id string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
 	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
 	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		cmd.Stderr = os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("restart: start: %w", err)
 	}

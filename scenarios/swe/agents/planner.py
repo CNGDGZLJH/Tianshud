@@ -35,7 +35,7 @@ def main() -> None:
     kids = {}
     for role in ("coder", "tester", "reviewer"):
         kids[role] = me.spawn(
-            role=role, inherit_ctx=True, deps=[task.id], program=[sys.executable, str(HERE / f"{role}.py")]
+            role=role, inherit_ctx=False, deps=[task.id], program=[sys.executable, str(HERE / f"{role}.py")]
         )
         team[role] = kids[role].id
     me.board(team_key(me.id)).cas(0, team)  # 队伍名单放黑板，大家按角色找人

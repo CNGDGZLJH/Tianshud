@@ -1,0 +1,11 @@
+m1_workroot: /var/lib/tianshu/m1-work
+policies_dir: configs/m1-policies
+data_dir: run/m1-data
+enforcer: noop
+gateway:
+  default: mock
+  backends:
+    - name: mock
+      base_url: http://127.0.0.1:8900/v1
+      model: mock
+      max_inflight: 4

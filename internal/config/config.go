@@ -15,6 +15,7 @@ const DefaultSocket = "/run/tianshu/tianshud.sock"
 
 // Config 是 tianshud 的全部配置。
 type Config struct {
+	M1WorkRoot  string        `yaml:"m1_workroot"`
 	Socket      string        `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
 	DataDir     string        `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
 	PoliciesDir string        `yaml:"policies_dir"` // 能力表目录
