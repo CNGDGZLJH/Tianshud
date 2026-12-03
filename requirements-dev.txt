@@ -1,4 +1,7 @@
 # 开发依赖，版本锁定（make setup 会装进 .venv）
+autogen-agentchat==0.7.5   # 框架适配器（adapters/autogen）
+autogen-core==0.7.5
 pytest==8.3.4
 ruff==0.8.4
 PyYAML==6.0.2
+langgraph==1.2.25   # B0 对照组（scenarios/b0），规划书 9.2 节
