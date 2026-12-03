@@ -59,6 +59,7 @@ class State:
         self.transitions: list[tuple[str, str, str, str]] = []
         self.starts: dict[str, tuple[str, list[str], str]] = {}  # 还没启动的任务：(角色, argv, 工作目录)
         self.seq = 0
+        self.fail_tool = None  # 测试注入：fail_tool(name, args) 返回 (状态码, 原因) 时这次工具调用失败
 
     def next(self, prefix: str) -> str:
         self.seq += 1
@@ -421,6 +422,11 @@ class Handler(BaseHTTPRequestHandler):
             st.transit(aid, "ACTING", "tool")
             st.agents[aid]["usage"]["tool_calls"] += 1
             wd = st.workdir[aid]
+            fail = st.fail_tool and st.fail_tool(body.get("name", ""), body.get("args") or {})
+        if fail:
+            with st.cv:
+                st.transit(aid, "READY", "tool-done")
+            raise HTTPError(*fail)
         try:
             out = run_tool(wd, body.get("name", ""), body.get("args") or {})
         finally:

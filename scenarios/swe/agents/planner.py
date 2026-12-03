@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from common import DONE, ROLE_PROMPTS, ROLE_TOOLS, recv_until, task_tag, team_key, think
+from common import DONE, GIVE_UP, ROLE_PROMPTS, ROLE_TOOLS, recv_until, task_tag, team_key, think
 
 import tianshu
 
@@ -47,7 +47,9 @@ def main() -> None:
         msg = recv_until(me)
         if msg is None:
             break
-        if msg.from_ == team["reviewer"] and msg.text.startswith(("通过", "放弃")):
+        # 通过只认 Reviewer；放弃谁都可以报（Reviewer 打回太多次，或者某个角色出错）
+        passed = msg.from_ == team["reviewer"] and msg.text.startswith("通过")
+        if passed or (msg.from_ in team.values() and msg.text.startswith(GIVE_UP)):
             verdict = msg.text[:2]
             break
 
