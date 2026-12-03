@@ -14,12 +14,18 @@ gateway:
       base_url: http://127.0.0.1:8900/v1
       model: mock
       max_inflight: 16
+      affinity_window: 1  # 缓存亲和：同优先级里先发前缀刚服务过的请求（6.6 节），0 关闭
     - name: vllm          # 3090 上的 vLLM，开发机经 ssh -L 8000:127.0.0.1:18000 转发到本机 8000
       base_url: http://127.0.0.1:8000/v1
       model: qwen3-8b     # 3090 上 vLLM 的 --served-model-name
       max_inflight: 8
+      affinity_window: 1
+      # KV 准入：在推理的请求预估 token 不超过容量的 90%。48,752 是 --gpu-memory-utilization 0.6 时
+      # 启动日志里的 GPU KV cache size（docs/env.md），vllm-3090.sh 显存不够时会调低利用率，容量以它打印的为准
+      kv_capacity_tokens: 48752
     - name: deepseek
       base_url: https://api.deepseek.com/v1
       model: deepseek-chat
       api_key_env: DEEPSEEK_API_KEY   # 密钥只放环境变量，不写进仓库
       max_inflight: 8
+      affinity_window: 1

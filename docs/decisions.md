@@ -48,7 +48,7 @@
 - **状态**：Agent 发模型调用时，不在 THINKING 的先经 `lifecycle.Transit` 转到 THINKING（READY→THINKING、ACTING→THINKING），回复后保持 THINKING，接下来由工具调用或退出改变状态。
 - **上下文接口的最小实现**：SDK 的 `ctx.append` 要用 `POST /v1/ctx/segments` 和 `POST /v1/agents/{id}/ctx`，M1 离不开，所以一起接上（只放内存）。新建段的请求体 `{"role", "content", "kind"}`，`kind` 取 `system`、`shared`、`task`、`history`、`tool`、`summary`，不写时 `role` 为 `system` 的算 `system`，其余算 `history`；返回 `{"id", "tokens"}`。视图操作现在只支持 `{"op": "map", "refs": [...]}`，返回 `{"version", "refs"}`，`unmap`、`compress` 返回 501。`GET /v1/ctx/segments/{id}` 只能读自己视图里有的段，否则 403（6.7 节）。三个接口都只能由 Agent 自己调用。
 - **`TIANSHU_AGENT_ID`**：3.4 节说 Agent 的环境变量里有自己的 ID，`lifecycle` 原来没有设置，SDK 的 `rt.self()` 会失败；`Spawn` 和 `Restart` 起进程时补上（`TIANSHU_SOCK` 从 tianshud 的环境继承）。
-- **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现。
+- **KV 准入、缓存亲和**：只留接口（`gateway.KVAdmission`、`gateway.Affinity`、`Request.Prefix`），第 3 周实现（见 2026-12-03）。
 
 ## 2026-11-29 3090 上的 vLLM（安南）
 
@@ -70,6 +70,17 @@
 - **工具调用的回复格式**：已和模型网关（MR !15）对齐，回复是 JSON `{"tool": 名字, "args": {...}}` 时视为工具调用。
 - **SDK 的通信接口**：照第 7 章的名字加在 `Agent` 上：`send`、`recv`（超时返回 `None`）、`publish`、`subscribe`、`board(key)` 的 `get`/`cas`（冲突抛 `BoardConflictError`，带当前版本）；`wait` 加 `timeout_s`。
 - **run.py 的输出**：列名照 `bench/collect.py` 的 `COLUMNS`，末尾加 `task`、`n_agents` 两列（collect 会把多的列放到最后）；`cost_cny`、`p95_latency_ms` 先留空，等网关记账和事件流接上。
+
+## 2026-12-03 网关的缓存亲和与 KV 准入（安南）
+
+规划书 6.6 节、4.6 节第 3 条，第 3 周的两项 P1。书上没写细、这次自己定的：
+
+- **前缀指纹按拼好的消息算**：取发给后端的前 3 条消息（角色加正文）的 SHA-256 前 16 位，不用视图里段 ID 的顺序。后端的前缀缓存认的是实际发出去的前缀，这样和上下文管理器怎么排序无关；稳定前缀布局下前 3 条是系统提示、共享段、任务，同一组 Agent 的指纹相同。`Request.Prefix` 只做记录。
+- **出队怎么亲和**：每个后端记最近放行的 8 个指纹（vLLM 的前缀缓存按 LRU 淘汰，太久的多半已被挤掉）。和队头优先级相差小于 `affinity_window` 的请求里，先发指纹最近被服务过的；`affinity_window: 1` 表示只在同优先级里亲和，`0` 关闭（E2 消融用）。亲和挑的请求放不下（令牌桶、KV 准入）就退回队头；一个队头最多被越过 4 次，之后不再越过它。
+- **实例**：配置里 `group` 相同的后端当作同一模型的几个实例，请求发到最近服务过它指纹的实例，没有就发到排队加推理最少的；现在只有一台 3090，`group` 先不配，留给 E2、E8 多实例时用。
+- **KV 准入**：`kv_capacity_tokens` 配了才检查，在推理的请求预估 token 加上新请求不超过容量的 `kv_ratio`（默认 0.9）；后端空闲时一律放行，比容量还大的请求不会永远等。vLLM 的容量随 `--gpu-memory-utilization` 变，开发配置里写的是 0.6 时的 48,752。和刘金河五维资源向量里的 `kv` 维的对接（准入在调度器还是网关算）还要三人定，现在只在网关里做。
+- **记录**：`llm.call` 事件多了 `prefix`（指纹）、`warm`（指纹在最近服务过的里面）、`jumped`（因亲和插队）三项；`Gateway.Stats()` 给每个后端的放行数、热的次数、插队次数，E2 的「加缓存亲和」一档用它们解释命中率的变化。
+- 原来留的空接口 `gateway.Affinity` 没有调用方，删掉，换成上面的实现。
 
 ## 待定
 

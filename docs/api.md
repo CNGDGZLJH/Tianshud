@@ -68,7 +68,7 @@
 
 - `text`：模型回复的原文。回复会存成历史段追加进调用者的视图。
 - `tool_call`：模型要求的工具调用；模型不调用工具时为 `null`。后端返回标准 OpenAI 的 `message.tool_calls` 时（3090 上的 vLLM 开了工具调用解析、DeepSeek）直接取第一个，`arguments` 解析成 `args`，这时 `text` 可能为空。**没有原生 tool_calls 时的文本约定**（模拟服务）：整个回复（去掉首尾空白，可以包在 ```` ```json ```` 代码块里）是带非空字符串字段 `"tool"` 的 JSON 对象时，视为工具调用 `{"tool": 名字, "args": {参数}}`，`args` 省略时为 `{}`；其余都是普通文本。模拟服务的剧本按这个格式写工具调用。
-- `usage`：后端返回的用量，字段名和 DeepSeek API 一致。同时累加进 ACB 的 `usage`（`prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`），并发一条 `llm.call` 事件。
+- `usage`：后端返回的用量，字段名和 DeepSeek API 一致。同时累加进 ACB 的 `usage`（`prompt_tokens`、`cached_tokens`、`output_tokens`、`llm_calls`），并发一条 `llm.call` 事件（数据有 `backend`、`prompt_tokens`、`cached_tokens`、`output_tokens`、`latency_ms`、`queue_ms`，以及缓存亲和的 `prefix` 前缀指纹、`warm`、`jumped`，见 decisions.md 2026-12-03）。
 
 错误：403 调用方不是这个 Agent；400 请求格式不对、视图为空或后端不存在；409 Agent 当前状态不能发模型调用（例如 SUSPENDED）；429 全局 token 上限（`gateway.max_tokens`）已用完；502 后端出错；501 tianshud 没装模型网关。
 
