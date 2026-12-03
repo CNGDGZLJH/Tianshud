@@ -3,16 +3,26 @@
 // 拼 prompt 时按“越稳定越靠前”排序，让前缀缓存能命中。
 //
 // 负责人：安南。
-// 类型和 Fork、Assemble 照规划书代码 6.1；这里是只放内存的最小实现，
-// 持久化（blobs/ 加 SQLite）、换出、压缩按 6.9 节的步骤补上。
+//
+// 正文和段分两层（docs/decisions.md 2026-12-03）：
+//   - 正文（blob）按内容的 SHA-256 去重，存在 blobs/<哈希>，同样的内容只存一份；
+//   - 段 = 正文 + 元数据（Kind、角色、所有者、Taint），段 ID 是这几样合起来的 SHA-256。
+//     同一段内容被两个 Agent 当作各自的历史写入时是两个段、一份正文，所有者不会串。
+//
+// 持久化（Open）：段的元数据、引用计数和视图的每个版本进 SQLite（ctx.db），
+// 正文进 blobs/；NewManager 得到只放内存的管理器（测试、没有数据目录时用）。
 package ctxmgr
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
+	"regexp"
 	"sort"
 	"sync"
+	"time"
 )
 
 // Kind 决定段在 prompt 里的位置：越稳定（越少变化、越多 Agent 共享）越靠前。
@@ -27,61 +37,117 @@ const (
 	Summary             // 压缩产生的摘要
 )
 
-// Segment 是上下文的最小单位，内容不可变，ID 是内容的 SHA-256。
-// 相同内容只存一份，多个视图引用它时 Refs 加一（类似共享页）。
+// stableKind 为真的 Kind 在所有 Agent 里按段的创建顺序排，保证共享前缀逐 token 相同；
+// 其余（历史、工具结果、摘要）按在视图里出现的位置排，保持对话的先后。
+func stableKind(k Kind) bool { return k <= Task }
+
+// Segment 是上下文的最小单位，内容不可变。
+// 正文按 SHA-256 只存一份；多个视图引用同一个段时 Refs 加一（类似共享页）。
 type Segment struct {
 	ID     string
 	Kind   Kind
 	Owner  string // 创建者 Agent；共享段为空
 	Tokens int
-	Refs   int
+	Refs   int    // 当前视图里的引用次数，加上引用它的存根个数
 	Taint  bool   // 来自网页、工具输出等不可信来源（第 8 章）
-	Blob   string // 内容存在 blobs/<ID>，内存里只放热的
+	Blob   string // 正文；持久化时存在 blobs/<BlobID>，内存里只放热的
+	BlobID string // 正文的 SHA-256
+	Full   string // 存根段指向的完整段（6.5 节换出）；普通段为空
 
-	role string // 拼成消息时的 role（system、user、assistant）
-	seq  uint64 // 创建顺序，同一 Kind 内按它排序
+	role    string    // 拼成消息时的 role（system、user、assistant、tool）
+	seq     uint64    // 创建顺序，稳定的 Kind 内按它排序
+	unrefAt time.Time // 引用计数降到 0 的时刻，回收时看它过了宽限期没有
 }
 
+// Role 返回段拼成消息时的角色（system、user、assistant、tool）。
+func (s Segment) Role() string { return s.role }
+
 // View 是一个 Agent 看到的上下文，相当于它的“页表”：一串段的引用。
-// 每次修改产生新版本，旧版本保留，供检查点回滚（第 5 章）。
+// 每次修改产生新版本，旧版本保留（持久化时在 view_versions 表），供检查点回滚（第 5 章）。
 type View struct {
 	Agent   string
 	Version int
-	Refs    []string // 段 ID，按 Assemble 的规则排序
-	Budget  int      // token 预算，超了触发压缩
+	Refs    []string // 段 ID，按追加的先后；拼 prompt 时由 Assemble 排序
+	Budget  int      // token 预算，超了触发压缩；0 表示不限
 }
 
-// Manager 管理全部段。并发安全。
+// Message 是拼好的一条消息（OpenAI messages 格式）。
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// Manager 管理全部段和每个 Agent 的当前视图。并发安全。
 type Manager struct {
 	mu    sync.Mutex
 	segs  map[string]*Segment
 	seq   uint64
-	views map[string]*View // 每个 Agent 当前的视图，ViewOf、AppendTo 用
-}
+	views map[string]*View   // 每个 Agent 当前的视图
+	hist  map[string][]*View // 只放内存时保留的旧版本；持久化时旧版本在 view_versions 表
 
-// Message 是拼好的一条消息（OpenAI messages 格式）。
-type Message struct{ Role, Content string }
+	db      *sql.DB // nil 表示只放内存
+	blobDir string
+	stopGC  chan struct{}
+	gcDone  chan struct{}
+	now     func() time.Time
+}
 
 // NewManager 新建一个只放内存的管理器。
 func NewManager() *Manager {
-	return &Manager{segs: map[string]*Segment{}, views: map[string]*View{}}
+	return &Manager{segs: map[string]*Segment{}, views: map[string]*View{}, hist: map[string][]*View{}, now: time.Now}
 }
 
-// Put 新建一个段并返回段 ID；内容相同的段只存一份。role 是拼成消息时的角色。
-func (m *Manager) Put(kind Kind, role, owner, content string) string {
+// BlobHash 返回正文的 SHA-256（十六进制）。
+func BlobHash(content string) string {
 	sum := sha256.Sum256([]byte(content))
-	id := hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:])
+}
+
+// SegmentID 由正文哈希和元数据算出段 ID：元数据相同、正文相同的段只有一个。
+func SegmentID(kind Kind, role, owner string, taint bool, blobID string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "seg\x00%d\x00%s\x00%s\x00%t\x00%s", kind, role, owner, taint, blobID))
+	return hex.EncodeToString(sum[:])
+}
+
+// Put 新建一个段并返回段 ID；元数据和正文都相同的段只存一份。role 是拼成消息时的角色。
+func (m *Manager) Put(kind Kind, role, owner, content string) string {
+	return m.PutTaint(kind, role, owner, content, false)
+}
+
+// PutTaint 同 Put，并标记段是否来自不可信来源。
+func (m *Manager) PutTaint(kind Kind, role, owner, content string, taint bool) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.segs[id]; !ok {
-		m.seq++
-		m.segs[id] = &Segment{ID: id, Kind: kind, Owner: owner, Tokens: EstimateTokens(content),
-			Blob: content, role: role, seq: m.seq}
+	return m.putLocked(kind, role, owner, content, taint, "")
+}
+
+// putLocked 是 Put 的实现，full 非空时新建的是指向它的存根。调用方持锁。
+func (m *Manager) putLocked(kind Kind, role, owner, content string, taint bool, full string) string {
+	blobID := BlobHash(content)
+	id := SegmentID(kind, role, owner, taint, blobID)
+	if _, ok := m.segs[id]; ok {
+		return id
+	}
+	if (kind == System || kind == Shared) && volatile.MatchString(content) {
+		slog.Warn("稳定前缀里的段含有时间戳或随机 ID，会让前缀缓存失效（6.4 节）", "kind", kind, "owner", owner)
+	}
+	m.seq++
+	s := &Segment{ID: id, Kind: kind, Owner: owner, Tokens: EstimateTokens(content), Taint: taint,
+		Blob: content, BlobID: blobID, Full: full, role: role, seq: m.seq, unrefAt: m.now()}
+	m.segs[id] = s
+	if full != "" {
+		m.refLocked(full, 1) // 存根活着，完整段就不能回收
+	}
+	if err := m.saveSegment(s); err != nil {
+		slog.Error("上下文段落盘失败，只留在内存里", "seg", id, "err", err)
 	}
 	return id
 }
 
-// Get 返回段的副本。
+// volatile 匹配不该出现在稳定前缀里的易变内容：时间戳、UUID。
+var volatile = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// Get 返回段的副本（正文不在内存时从 blobs/ 读回）。
 func (m *Manager) Get(id string) (Segment, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -89,6 +155,7 @@ func (m *Manager) Get(id string) (Segment, bool) {
 	if !ok {
 		return Segment{}, false
 	}
+	m.loadBlob(s)
 	return *s, true
 }
 
@@ -99,49 +166,141 @@ func (m *Manager) Len() int {
 	return len(m.segs)
 }
 
-// NewView 给 Agent 建一个空视图。
+// Blobs 返回存了多少份不同的正文。
+func (m *Manager) Blobs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]bool{}
+	for _, s := range m.segs {
+		seen[s.BlobID] = true
+	}
+	return len(seen)
+}
+
+// NewView 给 Agent 建一个空视图（不成为当前视图）。
 func (m *Manager) NewView(agent string, budget int) *View {
 	return &View{Agent: agent, Version: 1, Budget: budget}
 }
 
 // Append 把段追加进视图，引用计数加一，返回新版本的视图（旧版本不变）。
+// 只改传进来的视图，不改 Agent 的当前视图；改当前视图用 AppendTo、Map。
 func (m *Manager) Append(v *View, ids ...string) (*View, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.appendLocked(v, ids...)
 }
 
-// ViewOf 返回 Agent 当前的视图；还没有时返回一个空视图（预算 0 表示不限）。
+// ViewOf 返回 Agent 当前视图的副本；还没有时返回一个空视图（预算 0 表示不限）。
 // 模型调用（POST /v1/agents/{id}/llm）按它拼 prompt。
 func (m *Manager) ViewOf(agent string) *View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return copyView(m.currentLocked(agent))
+}
+
+func copyView(v *View) *View {
+	c := *v
+	c.Refs = append([]string(nil), v.Refs...)
+	return &c
+}
+
+// currentLocked 返回 Agent 当前的视图，没有时返回一个空视图（不登记）。调用方持锁。
+func (m *Manager) currentLocked(agent string) *View {
 	if v, ok := m.views[agent]; ok {
 		return v
 	}
-	return m.NewView(agent, 0)
+	return &View{Agent: agent}
 }
 
 // AppendTo 把段追加进 Agent 当前的视图，新版本成为当前视图。
 func (m *Manager) AppendTo(agent string, ids ...string) (*View, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cur, ok := m.views[agent]
-	if !ok {
-		cur = m.NewView(agent, 0)
-	}
-	nv, err := m.appendLocked(cur, ids...)
+	nv, err := m.appendLocked(m.currentLocked(agent), ids...)
 	if err != nil {
 		return nil, err
 	}
-	m.views[agent] = nv
-	return nv, nil
+	if err := m.installLocked(nv); err != nil {
+		return nil, err
+	}
+	return copyView(nv), nil
+}
+
+// Map 把段句柄（自己建的段、工具结果、别人发来的段）映射进 Agent 的当前视图（7.2 节）。
+// System、Shared、Task 段在视图里已经有了就不重复映射（同一份 issue 被转发几次只占一份）；
+// 历史和工具结果照样追加，因为同样的话说两次、同样的输出出现两次，在对话里是两回事。
+// 能不能映射（所有者、授权）由调用方检查。
+func (m *Manager) Map(agent string, ids ...string) (*View, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.currentLocked(agent)
+	have := map[string]bool{}
+	for _, id := range cur.Refs {
+		have[id] = true
+	}
+	var add []string
+	for _, id := range ids {
+		if s := m.segs[id]; s != nil && stableKind(s.Kind) {
+			if have[id] {
+				continue
+			}
+			have[id] = true
+		}
+		add = append(add, id)
+	}
+	nv, err := m.appendLocked(cur, add...)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.installLocked(nv); err != nil {
+		return nil, err
+	}
+	return copyView(nv), nil
+}
+
+// Unmap 把段从 Agent 的当前视图里去掉（每个 ID 去掉全部出现），引用计数相应减少。
+func (m *Manager) Unmap(agent string, ids ...string) (*View, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.currentLocked(agent)
+	drop := map[string]bool{}
+	for _, id := range ids {
+		drop[id] = true
+	}
+	nv := &View{Agent: agent, Version: cur.Version + 1, Budget: cur.Budget}
+	for _, id := range cur.Refs {
+		if drop[id] {
+			m.refLocked(id, -1)
+		} else {
+			nv.Refs = append(nv.Refs, id)
+		}
+	}
+	if err := m.installLocked(nv); err != nil {
+		return nil, err
+	}
+	return copyView(nv), nil
+}
+
+// SetBudget 设 Agent 当前视图的 token 预算，产生新版本。
+func (m *Manager) SetBudget(agent string, budget int) (*View, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.currentLocked(agent)
+	nv := &View{Agent: agent, Version: cur.Version + 1, Budget: budget, Refs: append([]string(nil), cur.Refs...)}
+	if err := m.installLocked(nv); err != nil {
+		return nil, err
+	}
+	return copyView(nv), nil
 }
 
 // InView 判断段是否在 Agent 当前的视图里（6.7 节：段的读权限跟着视图走）。
-func (m *Manager) InView(agent, id string) bool {
+func (m *Manager) InView(agent string, id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.inViewLocked(agent, id)
+}
+
+func (m *Manager) inViewLocked(agent, id string) bool {
 	if v, ok := m.views[agent]; ok {
 		for _, r := range v.Refs {
 			if r == id {
@@ -152,8 +311,24 @@ func (m *Manager) InView(agent, id string) bool {
 	return false
 }
 
-// Role 返回段拼成消息时的角色（system、user、assistant、tool）。
-func (s Segment) Role() string { return s.role }
+// MayRead 判断 Agent 能不能读段的正文：段在它的视图里，或者是它视图里某个存根换出的完整段。
+func (m *Manager) MayRead(agent, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.views[agent]
+	if !ok {
+		return false
+	}
+	for _, r := range v.Refs {
+		if r == id {
+			return true
+		}
+		if s := m.segs[r]; s != nil && s.Full == id {
+			return true
+		}
+	}
+	return false
+}
 
 // appendLocked 是 Append 的实现。调用方持锁。
 func (m *Manager) appendLocked(v *View, ids ...string) (*View, error) {
@@ -165,57 +340,136 @@ func (m *Manager) appendLocked(v *View, ids ...string) (*View, error) {
 	nv := &View{Agent: v.Agent, Version: v.Version + 1, Budget: v.Budget,
 		Refs: append(append([]string(nil), v.Refs...), ids...)}
 	for _, id := range ids {
-		m.segs[id].Refs++
+		m.refLocked(id, 1)
 	}
 	return nv, nil
 }
 
-// Fork 派生子 Agent 的视图：只复制引用，不复制内容（写时复制）。
+// refLocked 调整引用计数；降到 0 时记下时刻，过了宽限期才回收。调用方持锁。
+func (m *Manager) refLocked(id string, d int) {
+	s, ok := m.segs[id]
+	if !ok {
+		return
+	}
+	s.Refs += d
+	if s.Refs < 0 {
+		s.Refs = 0
+	}
+	if s.Refs == 0 {
+		s.unrefAt = m.now()
+	}
+	m.dirty(s)
+}
+
+// Fork 派生子 Agent 的视图：只复制引用，不复制内容（写时复制）。返回的视图不登记为当前视图。
 func (m *Manager) Fork(parent *View, child string) *View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	v := &View{Agent: child, Refs: append([]string(nil), parent.Refs...), Budget: parent.Budget}
+	v := &View{Agent: child, Version: 1, Refs: append([]string(nil), parent.Refs...), Budget: parent.Budget}
 	for _, id := range v.Refs {
-		m.segs[id].Refs++
+		m.refLocked(id, 1)
 	}
 	return v
 }
 
-// Assemble 把视图拼成发给模型的消息。排序规则：先按 Kind（稳定的在前），
-// 同一 Kind 内按段第一次出现的时间。这样所有 Agent 的 prompt 都以相同的
-// System、Shared 段开头，推理引擎的前缀缓存能命中。
+// ForkTo 把父 Agent 当前的视图派生给子 Agent：子视图 = 父视图的引用 + 子 Agent 已有的引用
+// （子进程起来以后可能抢在这之前写了几段，接在后面，不丢）。只复制引用，不复制正文。
+func (m *Manager) ForkTo(parent, child string) (*View, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.currentLocked(parent)
+	old := m.currentLocked(child)
+	budget := old.Budget
+	if budget == 0 {
+		budget = p.Budget
+	}
+	nv := &View{Agent: child, Version: old.Version + 1, Budget: budget,
+		Refs: append(append([]string(nil), p.Refs...), old.Refs...)}
+	for _, id := range p.Refs {
+		m.refLocked(id, 1)
+	}
+	if err := m.installLocked(nv); err != nil {
+		return nil, err
+	}
+	return copyView(nv), nil
+}
+
+// Release 释放 Agent 的当前视图（Agent 退出时调用），视图里的段引用计数减一。
+// 旧版本仍留在 view_versions 里，但不再占着段。
+func (m *Manager) Release(agent string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.views[agent]
+	if !ok {
+		return nil
+	}
+	for _, id := range cur.Refs {
+		m.refLocked(id, -1)
+	}
+	nv := &View{Agent: agent, Version: cur.Version + 1, Budget: cur.Budget}
+	// 空视图留着当当前视图，版本号接着往下编，以后同名 Agent 再用不会和旧版本撞号
+	return m.installLocked(nv)
+}
+
+// installLocked 让新版本成为当前视图，并把版本和变了的引用计数落盘。调用方持锁。
+func (m *Manager) installLocked(nv *View) error {
+	if err := m.saveVersion(nv); err != nil {
+		return fmt.Errorf("ctxmgr: 保存视图版本: %w", err)
+	}
+	m.views[nv.Agent] = nv
+	return nil
+}
+
+// Order 返回视图里的段按拼 prompt 的顺序排好的 ID（稳定前缀在前），网关算前缀指纹也用它。
+func (m *Manager) Order(v *View) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sortStable(v.Refs)
+}
+
+// Assemble 把视图拼成发给模型的消息。排序规则（6.4 节）：先按 Kind（稳定的在前）；
+// System、Shared、Task 内按段的创建先后，这样所有 Agent 的 prompt 都以相同的段开头，
+// 推理引擎的前缀缓存能命中；历史、工具结果、摘要按在视图里的先后，保持对话顺序。
 func (m *Manager) Assemble(v *View) []Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	refs := m.sortStable(v.Refs)
 	msgs := make([]Message, 0, len(refs))
 	for _, id := range refs {
-		msgs = append(msgs, m.render(m.segs[id]))
+		s := m.segs[id]
+		m.loadBlob(s)
+		msgs = append(msgs, Message{Role: s.role, Content: s.Blob})
 	}
 	return msgs
 }
 
-// sortStable 按 Kind 升序、同 Kind 内按创建顺序升序排列段 ID，跳过不存在的段。调用方持锁。
+// sortStable 按上面的规则排列段 ID，跳过不存在的段。调用方持锁。
 func (m *Manager) sortStable(refs []string) []string {
-	out := make([]string, 0, len(refs))
-	for _, id := range refs {
+	type item struct {
+		id  string
+		pos int
+	}
+	items := make([]item, 0, len(refs))
+	for i, id := range refs {
 		if _, ok := m.segs[id]; ok {
-			out = append(out, id)
+			items = append(items, item{id, i})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := m.segs[out[i]], m.segs[out[j]]
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := m.segs[items[i].id], m.segs[items[j].id]
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
 		}
-		return a.seq < b.seq
+		if stableKind(a.Kind) {
+			return a.seq < b.seq
+		}
+		return items[i].pos < items[j].pos
 	})
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.id
+	}
 	return out
-}
-
-// render 把段变成一条消息。调用方持锁。
-func (m *Manager) render(s *Segment) Message {
-	return Message{Role: s.role, Content: s.Blob}
 }
 
 // Tokens 返回视图的估计 token 数。

@@ -56,8 +56,12 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for _, m := range req.Messages {
-		if _, err := svc.Ctx.AppendTo(id, svc.Ctx.Put(ctxmgr.History, m.Role, id, m.Content)); err != nil {
+	if len(req.Messages) > 0 {
+		in := make([]ctxmgr.Message, len(req.Messages))
+		for i, m := range req.Messages {
+			in[i] = ctxmgr.Message{Role: m.Role, Content: m.Content}
+		}
+		if _, err := svc.Ctx.Import(id, in); err != nil { // system 成共享段，tool 带 Taint，其余是私有历史
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -80,7 +84,7 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := svc.Gateway.Call(r.Context(), gateway.Request{
 		Agent: id, Priority: a.Priority, Backend: req.Backend, Messages: msgs, MaxTokens: req.MaxTokens,
-		Tools: req.Tools, Prefix: view.Refs,
+		Tools: req.Tools, Prefix: svc.Ctx.Order(view),
 	})
 	switch {
 	case errors.Is(err, gateway.ErrTokenBudget):

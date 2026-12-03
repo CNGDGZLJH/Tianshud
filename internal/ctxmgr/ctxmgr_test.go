@@ -84,7 +84,7 @@ func TestAgentCurrentView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cur := m.ViewOf("a-1"); cur != v || len(cur.Refs) != 2 {
+	if cur := m.ViewOf("a-1"); cur.Version != v.Version || len(cur.Refs) != 2 {
 		t.Fatalf("当前视图应当是最新版本：%+v", cur)
 	}
 	if msgs := m.Assemble(v); msgs[0].Role != "system" || msgs[1].Content != "修一下这个 bug" {

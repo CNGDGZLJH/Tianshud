@@ -6,8 +6,9 @@ import (
 	"tianshu/internal/ctxmgr"
 )
 
-// 上下文段和视图的接口（表 2.1，负责人安南）：第 1 周的最小实现，段和视图只放内存（ctxmgr），
-// 视图只支持 map；unmap、compress 按 6.9 节的步骤补上。都只能由 Agent 自己调用。
+// 上下文段和视图的接口（表 2.1，负责人安南）。段和视图由 ctxmgr 管，守护进程里落盘在
+// 数据目录的 ctx/ 下（6.9 节第 1、2 步）。视图支持 map、unmap；compress 等第 3 周的算法 6.1。
+// 段和视图的修改都只能由 Agent 自己调用；查看视图（GET）运维客户端也能调（tsctl ctx）。
 
 var segKinds = map[string]ctxmgr.Kind{
 	"system": ctxmgr.System, "shared": ctxmgr.Shared, "task": ctxmgr.Task,
@@ -68,18 +69,19 @@ func (s *Server) createSegment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": seg, "tokens": got.Tokens})
 }
 
-// getSegment：GET /v1/ctx/segments/{id}，只能读自己视图里有的段（6.7 节），否则 403。
+// getSegment：GET /v1/ctx/segments/{id}，只能读自己视图里有的段，或者视图里存根换出的完整段
+// （6.7 节），否则 403。
 func (s *Server) getSegment(w http.ResponseWriter, r *http.Request) {
 	agent := r.Header.Get("X-Agent-Id")
 	if !s.ctxAgent(w, r, agent) {
 		return
 	}
 	id := r.PathValue("id")
-	if !s.LLM.Ctx.InView(agent, id) {
+	seg, ok := s.LLM.Ctx.Get(id)
+	if !s.LLM.Ctx.MayRead(agent, id) {
 		writeErr(w, http.StatusForbidden, "这个段不在调用方的上下文视图里")
 		return
 	}
-	seg, ok := s.LLM.Ctx.Get(id)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "段不存在")
 		return
@@ -88,7 +90,8 @@ func (s *Server) getSegment(w http.ResponseWriter, r *http.Request) {
 		"content": seg.Blob, "tokens": seg.Tokens, "taint": seg.Taint})
 }
 
-// modifyView：POST /v1/agents/{id}/ctx，{"op": "map", "refs": [段 ID…]} → {"version", "refs"}。
+// modifyView：POST /v1/agents/{id}/ctx，{"op": "map" 或 "unmap", "refs": [段 ID…]} → {"version", "refs"}。
+// map 时系统、共享、任务段在视图里已经有了就不重复映射；历史和工具结果照样追加。
 func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !s.ctxAgent(w, r, id) {
@@ -102,14 +105,57 @@ func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Op != "map" {
-		writeJSON(w, http.StatusNotImplemented, Error{Error: "视图操作现在只支持 map", Path: r.Method + " " + r.URL.Path})
+	var v *ctxmgr.View
+	var err error
+	switch req.Op {
+	case "map":
+		v, err = s.LLM.Ctx.Map(id, req.Refs...)
+	case "unmap":
+		v, err = s.LLM.Ctx.Unmap(id, req.Refs...)
+	default:
+		writeJSON(w, http.StatusNotImplemented, Error{Error: "视图操作现在只支持 map、unmap", Path: r.Method + " " + r.URL.Path})
 		return
 	}
-	v, err := s.LLM.Ctx.AppendTo(id, req.Refs...)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"version": v.Version, "refs": v.Refs})
+}
+
+// viewSeg 是 GET /v1/agents/{id}/ctx 里的一个段（不带正文）。
+type viewSeg struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Role   string `json:"role"`
+	Owner  string `json:"owner"`
+	Tokens int    `json:"tokens"`
+	Refs   int    `json:"refs"`
+	Taint  bool   `json:"taint"`
+	Full   string `json:"full,omitempty"` // 存根换出的完整段
+}
+
+// getView：GET /v1/agents/{id}/ctx（表 2.1 之外加的接口）→ 视图的版本、预算、token 数和段列表，
+// 段按拼 prompt 的顺序，带引用计数。Agent 自己能看；不带 X-Agent-Id 的 root 运维客户端（tsctl ctx）也能看。
+func (s *Server) getView(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p, _ := r.Context().Value(peerKey{}).(peer)
+	if r.Header.Get("X-Agent-Id") == "" && p.uid == 0 {
+		if s.LLM == nil || s.LLM.Ctx == nil {
+			notImplemented(w, r)
+			return
+		}
+	} else if !s.ctxAgent(w, r, id) {
+		return
+	}
+	m := s.LLM.Ctx
+	v := m.ViewOf(id)
+	segs := []viewSeg{}
+	for _, ref := range m.Order(v) {
+		seg, _ := m.Get(ref)
+		segs = append(segs, viewSeg{ID: seg.ID, Kind: kindNames[seg.Kind], Role: seg.Role(), Owner: seg.Owner,
+			Tokens: seg.Tokens, Refs: seg.Refs, Taint: seg.Taint, Full: seg.Full})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent": id, "version": v.Version, "budget": v.Budget,
+		"tokens": m.Tokens(v), "segments": segs, "blobs": m.Blobs()})
 }
