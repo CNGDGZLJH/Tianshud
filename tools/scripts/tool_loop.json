@@ -1,0 +1,14 @@
+{
+  "role": "tool-loop",
+  "rules": [
+    {
+      "when": ["【工具循环验收】"],
+      "replies": [
+        {"tool": "list_dir", "args": {"path": "repo"}},
+        {"tool": "read_file", "args": {"path": "repo/calc.py"}},
+        {"tool": "grep", "args": {"pattern": "def add", "path": "repo"}},
+        "add 函数返回两个参数之和（return a + b）。"
+      ]
+    }
+  ]
+}

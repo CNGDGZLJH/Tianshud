@@ -35,6 +35,10 @@ import tianshu  # noqa: E402
 AGENT = REPO / "bench" / "accept" / "ch6_agent.py"
 SOCK = "/run/tianshu/tianshud.sock"
 MOCK_PORT = 8900
+# --backend vllm 时用真模型（3090 上的 vLLM）：第 2 条的命中率改从 vLLM 的 /metrics 取（0.8.5 的 V1 引擎
+# 不在 usage 里填 cached_tokens），每档开始前清一次前缀缓存（vLLM 要以 VLLM_SERVER_DEV_MODE=1 启动）
+BACKEND: dict = {"name": "mock", "url": "", "mock_args": []}
+
 REPO_DOC_LINE = "本仓库是天枢的演示仓库：src/ 放源码，tests/ 放测试，docs/ 放文档，所有改动要先过 make check。"
 
 
@@ -77,7 +81,8 @@ class Daemon:
         w.mkdir(parents=True, exist_ok=True)
         py = sys.executable
         self.mock = subprocess.Popen(
-            [py, "tools/mock_llm.py", "--no-delay", "--port", str(MOCK_PORT), "--cache-blocks", "100000"],
+            [py, "tools/mock_llm.py", "--no-delay", "--port", str(MOCK_PORT), "--cache-blocks", "100000"]
+            + BACKEND["mock_args"],
             cwd=REPO,
             stdout=open(w / "mock.log", "w"),
             stderr=subprocess.STDOUT,
@@ -87,7 +92,11 @@ class Daemon:
         cfg["data_dir"] = str(w / "data")
         cfg["socket"] = SOCK
         cfg.setdefault("context", {}).update(self.ctx)
-        cfg["gateway"]["default"] = "mock"
+        cfg["gateway"]["default"] = BACKEND["name"]
+        if BACKEND["name"] == "vllm":
+            for b in cfg["gateway"]["backends"]:
+                if b["name"] == "vllm":
+                    b["base_url"] = BACKEND["url"] + "/v1"
         (w / "tianshud.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
         Path(SOCK).parent.mkdir(parents=True, exist_ok=True)
         Path(SOCK).unlink(missing_ok=True)
@@ -170,11 +179,26 @@ def hit_ratio(usages: list[dict]) -> tuple[int, int]:
     return hit, total
 
 
+def vllm_prefix() -> tuple[float, float]:
+    """vLLM /metrics 里前缀缓存的 (命中, 查询) 累计值，单位是 KV 块。"""
+    text = urllib.request.urlopen(BACKEND["url"] + "/metrics", timeout=10).read().decode()
+    got = {}
+    for ln in text.splitlines():
+        for k in ("hits", "queries"):
+            if ln.startswith(f"vllm:gpu_prefix_cache_{k}_total"):
+                got[k] = float(ln.rsplit(" ", 1)[1])
+    return got.get("hits", 0.0), got.get("queries", 0.0)
+
+
 def run_share(base: Path, layout: str, inspect: bool) -> dict:
     out = base / f"share-{layout}"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     res: dict = {"layout": layout}
+    if BACKEND["name"] == "vllm":
+        req = urllib.request.Request(BACKEND["url"] + "/reset_prefix_cache", method="POST")
+        urllib.request.urlopen(req, timeout=30)
+        before = vllm_prefix()
     with Daemon(base / f"daemon-share-{layout}", {"layout": layout, "swap_out": True, "compress": "off"}) as d:
         tid = d.submit(f"share-{layout}", "share-root", out)
         wait_for(lambda: len(list(out.glob("ready-*"))) == 5 or bool(errors(out)), 120, "5 个子 Agent 就绪")
@@ -192,6 +216,9 @@ def run_share(base: Path, layout: str, inspect: bool) -> dict:
         res["task"] = d.wait_task(tid).get("state")
     usages = [u for p in sorted(out.glob("share-a-*.json")) for u in json.loads(p.read_text())["usage"]]
     res["hit"], res["prompt"] = hit_ratio(usages)
+    if BACKEND["name"] == "vllm":
+        after = vllm_prefix()
+        res["hit"], res["prompt"] = after[0] - before[0], after[1] - before[1]  # 按块计
     res["hit_ratio"] = round(res["hit"] / res["prompt"], 4) if res["prompt"] else 0.0
     res["errors"] = errors(out)
     return res
@@ -322,14 +349,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="1,2,3,4,5")
     ap.add_argument("--out", default="/tmp/ch6")
+    ap.add_argument("--backend", choices=["mock", "vllm"], default="mock", help="vllm：用真模型（主要给第 2 条）")
+    ap.add_argument("--vllm-url", default="http://10.0.2.2:18000", help="vLLM 地址，不带 /v1（虚拟机里经宿主机转发）")
     a = ap.parse_args()
+    BACKEND.update(name=a.backend, url=a.vllm_url.rstrip("/"))
     if os.geteuid() != 0:
         print("要 root：sudo .venv/bin/python bench/accept/ch6.py", file=sys.stderr)
         return 2
     base = Path(a.out)
     base.mkdir(parents=True, exist_ok=True)
     only = set(a.only.split(","))
-    summary: dict = {"commit": os.environ.get("TIANSHU_GIT_COMMIT", "")}
+    summary: dict = {"commit": os.environ.get("TIANSHU_GIT_COMMIT", ""), "backend": a.backend}
     if only & {"1", "2"}:
         summary["1"], summary["2"] = check1_2(base)
     if "3" in only:
