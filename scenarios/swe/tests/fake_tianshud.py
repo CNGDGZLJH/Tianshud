@@ -279,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             case "GET", ["agents", aid, "wait"]:
                 return 200, self.wait(aid, float(q.get("timeout_s", 30)))
             case "POST", ["agents", aid, "llm"]:
-                return 200, self.llm(aid)
+                return 200, self.llm(aid, body or {})
             case "POST", ["agents", aid, "tool"]:
                 return 200, self.tool(aid, body)
             case "POST", ["agents", aid, "ctx"]:
@@ -389,11 +389,13 @@ class Handler(BaseHTTPRequestHandler):
             st.transit(aid, "READY", "bus-wake")
             return box.popleft()
 
-    def llm(self, aid: str) -> dict:
+    def llm(self, aid: str, body: dict) -> dict:
         st = self.st
         with st.cv:
             self.agent(aid)
             st.transit(aid, "THINKING", "llm")
+            for m in body.get("messages") or []:  # 新消息先追加进视图（和真 tianshud 一样）
+                st.views[aid].append(st.new_segment(aid, m["role"], m["content"]))
             msgs = st.messages(aid)
         req = urllib.request.Request(
             st.llm_url + "/chat/completions",
