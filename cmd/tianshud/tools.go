@@ -86,7 +86,7 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	}
 	if cfg.M1WorkRoot != "" {
 		service.Executor.Tools["bash"] = policy.BuildM1Command
-		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: func(id string) (string, error) {
+		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, CgroupRoot: agentCgroupRoot, Lookup: func(id string) (string, error) {
 			a, err := st.GetACB(id)
 			if err != nil {
 				return "", err
@@ -96,3 +96,6 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	}
 	return service, closeAll, nil
 }
+
+// agentCgroupRoot 是 Agent cgroup 的根，工具调用的 cgroup 建在它的 calls/ 下（见 trace.go）。
+const agentCgroupRoot = "/sys/fs/cgroup/tianshu"

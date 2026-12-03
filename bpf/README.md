@@ -15,6 +15,7 @@ eBPF 程序（C，CO-RE）。调度策略 `sched_tianshu.bpf.c` 归刘金河（�
   就会每 0.5 秒把活着的 Agent 的 cgroup 加进受管表（终态的移出），启动时按全部能力表的 `fs.never` 填禁止表、
   `network.egress` 解析成 IPv4 填放行表，内核事件发成 `kernel.*`（`GET /v1/events`、观测面板可见，带 Agent ID）。
   不设这个变量时 tianshud 和原来完全一样，自己也不需要 bpftool。代码 `internal/obs/ebpf/bridge_linux.go`、`cmd/tianshud/bpf.go`。
+  LSM 的拒绝写进 `tool-audit.jsonl`；事件按任务 → Agent → 步骤 → 工具调用 → 进程存进 `data_dir/trace.db`（`internal/obs/trace.go`，演示 `scripts/trace-demo.sh`，说明见 `docs/notes/2026-12-03-ebpf.md` 第 5 节）。
 - 命令行 `bin/tsbpf`（root）：`load`、`unload`、`manage CGROUP`、`deny PATH`、`allow IPv4`、`watch`，见 `cmd/tsbpf/main.go`。
 
 ## 程序

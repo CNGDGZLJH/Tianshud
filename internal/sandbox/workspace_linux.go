@@ -17,9 +17,14 @@ import (
 type WorkspaceRunner struct {
 	Root   string
 	Lookup func(string) (string, error)
+	// CgroupRoot 是 Spec.Cgroup 的相对起点（tianshud 里是 /sys/fs/cgroup/tianshu）；空表示不支持放进 cgroup。
+	CgroupRoot string
 }
 
 func (*WorkspaceRunner) Level() Level { return L1 }
+
+// JoinsCgroup 声明这个执行器会把命令放进 Spec.Cgroup（观测按工具调用认领进程用）。
+func (*WorkspaceRunner) JoinsCgroup() {}
 func (r *WorkspaceRunner) repo(agent string) (string, error) {
 	if r.Lookup == nil || r.Root == "" {
 		return "", ErrInputNotAssigned
@@ -146,6 +151,14 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	if s.Cgroup != "" && r.CgroupRoot != "" {
+		cg, err := openCgroupDir(r.CgroupRoot, s.Cgroup)
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() { _ = cg.Close() }()
+		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
+	}
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -182,4 +195,16 @@ func validPatch(patch, pkg string) bool {
 		}
 	}
 	return true
+}
+
+// openCgroupDir 打开 root 下的相对 cgroup 目录，给 clone 时直接进组用（不跟符号链接、不许 ..）。
+func openCgroupDir(root, rel string) (*os.File, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("sandbox: cgroup 路径 %q 无效", rel)
+	}
+	f, err := os.OpenFile(filepath.Join(root, rel), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: 打开工具调用的 cgroup: %w", err)
+	}
+	return f, nil
 }

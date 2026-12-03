@@ -23,10 +23,24 @@ type Executor struct {
 	Policies *Directory
 	Tools    map[string]ToolBuilder
 	Runners  []sandbox.Runner
+	// Trace 在每次工具调用开始时调用（观测，规划书 8.7 节）：返回这次调用专用的 cgroup
+	// （相对 /sys/fs/cgroup/tianshu，空表示不放），以及调用结束时的回调。不设就不记。
+	// 只有声明了 JoinsCgroup 的执行器才会把进程放进这个 cgroup，其余执行器照常执行。
+	Trace func(agent, role, tool string) (cgroup string, done func(sandbox.Result, error))
 }
 
 // RunTool 执行已验证身份的 Agent 的工具请求。role 必须来自服务端的身份记录。
 func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args map[string]any) (sandbox.Result, error) {
+	if e.Trace == nil {
+		return e.runTool(ctx, agent, role, tool, args, "")
+	}
+	cg, done := e.Trace(agent, role, tool)
+	res, err := e.runTool(ctx, agent, role, tool, args, cg)
+	done(res, err)
+	return res, err
+}
+
+func (e *Executor) runTool(ctx context.Context, agent, role, tool string, args map[string]any, cg string) (sandbox.Result, error) {
 	if e.Policies == nil {
 		return sandbox.Result{}, fmt.Errorf("%w: 未加载能力表", ErrToolUnavailable)
 	}
@@ -64,6 +78,9 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 		return sandbox.Result{}, fmt.Errorf("policy: 构造 %s 命令: %w", tool, err)
 	}
 	spec.Agent, spec.Level, spec.Policy = agent, sandbox.Level(level), c.Role
+	if _, ok := r.(interface{ JoinsCgroup() }); ok && cg != "" {
+		spec.Cgroup = cg
+	}
 	res, err := run(ctx, spec)
 	if err != nil {
 		return res, fmt.Errorf("policy: 在 L%d 执行 %s: %w", level, tool, err)

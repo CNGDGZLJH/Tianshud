@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"tianshu/internal/acb"
@@ -21,7 +22,9 @@ import (
 // Bridge 把已经由 tsbpf load 固定在 Pin 下的 eBPF 程序接到 tianshud 上（规划书 8.7 节「ring buffer 送到 tianshud」）：
 //   - 每隔 Interval 对一次账：活着的 Agent 的 cgroup 加进两张 managed 表，终态的移出；
 //   - 启动时把能力表 fs.never 里的路径填进 deny_inode，network.egress 里的地址解析成 IPv4 填进 allow_v4；
-//   - 两个 ring buffer 里的事件翻译成 kernel.* 事件发到 Hub（cgroup id 换成 Agent ID）。
+//   - 两个 ring buffer 里的事件翻译成 kernel.* 事件发到 Hub（cgroup id 换成 Agent ID）；
+//     LSM 的拒绝设了 Audit 时经审计日志写下再广播；
+//   - Watch 登记的工具调用 cgroup 也受管，其中的事件带上 Agent 和调用号（data.call），任务树据此认领进程。
 //
 // 表是全局的：deny_inode 和 allow_v4 取全部角色的并集（never 本来就是谁都不许，egress 放宽到任一角色允许的地址）。
 type Bridge struct {
@@ -32,6 +35,74 @@ type Bridge struct {
 	Egress   []string                   // 能力表 network.egress 的并集（主机名或 IPv4）
 	Interval time.Duration
 	Home     string // 展开 never 里的 ~，默认取 $HOME
+	// Audit 设了时，LSM 的拒绝先写进审计日志再广播（obs.ToolAudit.RecordEvent），没设就只发到 Hub。
+	Audit func(obs.Event) error
+
+	mu         sync.Mutex
+	owners     map[uint64]owner // cgroup id → 归属；Agent 退出、调用结束后保留，迟到的事件还能认出
+	calls      map[string]uint64
+	managed    *Map
+	obsManaged *Map
+}
+
+// owner 是一个受管 cgroup 的归属：Agent 自己的 cgroup，或某次工具调用的 cgroup。
+type owner struct{ agent, call string }
+
+// Watch 把一次工具调用的 cgroup（绝对路径）加进受管表，其中进程的事件带上 agent 和 call。
+func (b *Bridge) Watch(cgroupPath, agent, call string) error {
+	id, err := CgroupID(cgroupPath)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.managed == nil {
+		return errors.New("ebpf: Bridge 还没启动")
+	}
+	if err := b.managed.Update(u64(id), one); err != nil {
+		return err
+	}
+	if err := b.obsManaged.Update(u64(id), one); err != nil {
+		_ = b.managed.Delete(u64(id))
+		return err
+	}
+	b.owners[id] = owner{agent, call}
+	b.calls[call] = id
+	return nil
+}
+
+// Unwatch 把调用的 cgroup 移出受管表（归属留着，给迟到的事件用）。
+func (b *Bridge) Unwatch(call string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	id, ok := b.calls[call]
+	if !ok {
+		return
+	}
+	delete(b.calls, call)
+	_ = b.managed.Delete(u64(id))
+	_ = b.obsManaged.Delete(u64(id))
+}
+
+func (b *Bridge) owner(cg uint64) owner {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.owners[cg]
+}
+
+func (b *Bridge) publish(e obs.Event, cg uint64, lsm bool) {
+	o := b.owner(cg)
+	e.Agent = o.agent
+	if o.call != "" {
+		e.Data["call"] = o.call
+	}
+	if lsm && b.Audit != nil {
+		if err := b.Audit(e); err != nil {
+			slog.Error("ebpf: 写审计日志", "err", err)
+		}
+		return
+	}
+	b.Hub.Publish(e)
 }
 
 // Start 打开表和 ring buffer，填好禁止、放行表，后台对账和转发事件，直到 ctx 结束。
@@ -83,15 +154,17 @@ func (b *Bridge) Start(ctx context.Context) error {
 	if b.Interval <= 0 {
 		b.Interval = 500 * time.Millisecond
 	}
+	b.mu.Lock()
+	b.owners, b.calls, b.managed, b.obsManaged = map[uint64]owner{}, map[string]uint64{}, managed, obsManaged
+	b.mu.Unlock()
 	go func() {
 		defer closeAll()
 		defer func() { _ = lsmRB.Close(); _ = obsRB.Close() }()
-		cg := map[uint64]string{}    // cgroup id → Agent
 		owned := map[string]uint64{} // 已加进 managed 的 Agent
 		next := time.Now()
 		for ctx.Err() == nil {
 			if time.Now().After(next) {
-				b.reconcile(managed, obsManaged, cg, owned)
+				b.reconcile(owned)
 				next = time.Now().Add(b.Interval)
 			}
 			if _, err := obsRB.Wait(100 * time.Millisecond); err != nil {
@@ -105,7 +178,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 					} else {
 						data["family"], data["addr"], data["port"] = e.Family, e.Addr, e.Port
 					}
-					b.Hub.Publish(obs.Event{Kind: "kernel." + KindName(true, e.Kind), Agent: cg[e.Cgroup], Data: data})
+					b.publish(obs.Event{Kind: "kernel." + KindName(true, e.Kind), Data: data}, e.Cgroup, true)
 				}
 			})
 			obsRB.Drain(func(raw []byte) {
@@ -119,7 +192,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 					case ObsOpenWrite:
 						data["path"], data["flags"] = e.Path, e.Val
 					}
-					b.Hub.Publish(obs.Event{Kind: "kernel." + KindName(false, e.Kind), Agent: cg[e.Cgroup], Data: data})
+					b.publish(obs.Event{Kind: "kernel." + KindName(false, e.Kind), Data: data}, e.Cgroup, false)
 				}
 			})
 		}
@@ -128,7 +201,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 }
 
 // reconcile 让 managed 表和 ACB 一致：活着的 Agent 加进来，终态的、消失的移出去。
-func (b *Bridge) reconcile(managed, obsManaged *Map, cg map[uint64]string, owned map[string]uint64) {
+func (b *Bridge) reconcile(owned map[string]uint64) {
 	list, err := b.List()
 	if err != nil {
 		slog.Warn("ebpf: 读 Agent 列表", "err", err)
@@ -147,15 +220,19 @@ func (b *Bridge) reconcile(managed, obsManaged *Map, cg map[uint64]string, owned
 		if owned[a.ID] == id {
 			continue
 		}
-		if managed.Update(u64(id), one) == nil && obsManaged.Update(u64(id), one) == nil {
-			owned[a.ID], cg[id] = id, a.ID
+		b.mu.Lock()
+		if b.managed.Update(u64(id), one) == nil && b.obsManaged.Update(u64(id), one) == nil {
+			owned[a.ID], b.owners[id] = id, owner{agent: a.ID}
 		}
+		b.mu.Unlock()
 	}
 	for agent, id := range owned {
 		if !alive[agent] {
-			_ = managed.Delete(u64(id))
-			_ = obsManaged.Delete(u64(id))
-			delete(owned, agent) // cg 里的名字留着，迟到的事件还能认出是谁
+			b.mu.Lock()
+			_ = b.managed.Delete(u64(id))
+			_ = b.obsManaged.Delete(u64(id))
+			b.mu.Unlock()
+			delete(owned, agent) // owners 里的名字留着，迟到的事件还能认出是谁
 		}
 	}
 }
