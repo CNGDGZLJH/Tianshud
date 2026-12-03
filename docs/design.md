@@ -14,9 +14,9 @@
 | 7 通信 | 三种原语、句柄传递、背压 | 完整性 | 刘金河 |
 | 8 安全与观测 | 威胁模型、三层拦截、攻防演示、观测 | 完整性 | 王浩 |
 | 9 实现 | 代码规模、关键实现细节、openEuler 适配、测试与 CI、扩展点、踩过的坑 | 实现深度、工程质量 | 各自 |
-| 10 评测 | 场景、对照组、实验矩阵；每个实验按“假设、设置、结果、分析、局限”写 | 性能、实验与分析 | 安南汇总 |
-| 11 相关工作 | 和 AIOS、SchedCP、AgentCgroup、Agent libOS、Agent Substrate 等的对比 | 设计创新 | 安南 |
-| 12 总结与展望 | 做到了什么、局限性、未来工作（多机） | 全部 | 安南 |
+| 10 评测 | 场景、对照组、实验矩阵；每个实验按“假设、设置、结果、分析、局限”写（初稿：[design-ch10-evaluation.md](design-ch10-evaluation.md)，数字是 12.03 预跑） | 性能、实验与分析 | 安南汇总 |
+| 11 相关工作 | 和 AIOS、SchedCP、AgentCgroup、Agent libOS、Agent Substrate 等的对比（初稿：[design-ch11-related.md](design-ch11-related.md)） | 设计创新 | 安南 |
+| 12 总结与展望 | 做到了什么、局限性、未来工作（多机）（初稿：[design-ch12-conclusion.md](design-ch12-conclusion.md)） | 全部 | 安南 |
 
 ## 扩展点（工程质量）
 
@@ -27,3 +27,5 @@
 | 模型后端 | `gateway.Backend` | `internal/gateway/gateway.go` |
 | 上下文压缩策略 | `ctxmgr.Compressor` | `internal/ctxmgr/ctxmgr.go` |
 | 能力表 | `policies/*.yaml` 与 `policy.Checker` | `internal/policy/policy.go` |
+
+答辩 PPT 提纲、演示视频脚本和评委问题清单不属于设计文档正文，单独放在 [defense-plan.md](defense-plan.md)。
