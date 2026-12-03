@@ -46,6 +46,51 @@ func TestToolAssignments(t *testing.T) {
 	}
 }
 
+func TestScenarioReadTools(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	cfg := &config.Config{DataDir: t.TempDir(), PoliciesDir: "../../policies"}
+	if err := st.PutACB(&acb.ACB{ID: "a", State: acb.Ready}); err != nil {
+		t.Fatal(err)
+	}
+	host := filepath.Join(cfg.DataDir, "source")
+	if err := os.WriteFile(host, []byte("one\ndef f():\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	service, closeTools, err := openTools(cfg, st, []string{"a:src/lib.py=" + host, "a:.env=" + host, "a:.ssh/key.py=" + host}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTools()
+	run := service.Executor.RunTool
+	ctx := context.Background()
+	list, err := run(ctx, "a", "planner", "list_dir", nil)
+	if err != nil || string(list.Stdout) != "src/\n" {
+		t.Fatalf("目录结果 %q, %v", list.Stdout, err)
+	}
+	for _, tc := range []struct {
+		agent, role, tool string
+		args              map[string]any
+	}{
+		{"other", "planner", "list_dir", nil}, {"a", "reviewer", "list_dir", nil},
+		{"a", "planner", "grep", map[string]any{"pattern": "f", "path": "../"}},
+		{"a", "tester", "git_push", nil}, {"a", "planner", "bash", nil},
+	} {
+		if _, err := run(ctx, tc.agent, tc.role, tc.tool, tc.args); err == nil {
+			t.Fatalf("意外放行 %+v", tc)
+		}
+	}
+	if os.Getenv("TIANSHU_TEST_BWRAP") == "1" {
+		res, err := run(ctx, "a", "planner", "grep", map[string]any{"pattern": "def f"})
+		if err != nil || string(res.Stdout) != "src/lib.py:2:def f():\n" {
+			t.Fatalf("搜索结果 %q, %v", res.Stdout, err)
+		}
+	}
+}
+
 // 用例仅在独立的临时 cgroup 里启动客户端，不改宿主控制器或已有 Agent。
 func TestSDKToolUnixRoundTrip(t *testing.T) {
 	if os.Geteuid() != 0 || os.Getenv("TIANSHU_TEST_BWRAP") != "1" {
