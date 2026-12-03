@@ -6,7 +6,9 @@ scenario: standalone
 hypothesis: "陷入 tianshud 的一次空操作在百微秒量级，相对模型调用（秒级）可以忽略；eBPF 探针的开销很小"
 metrics: [latency_us, makespan_s]
 # 第一部分：空操作系统调用的延迟（bench/e7_noop.py）。跑之前先以 root 起 tianshud（make run），
-# baseline 是同样走 SDK 和 Unix socket、但服务端什么都不做的下限。
+# baseline 是同样走 SDK 和 Unix socket、但服务端什么都不做的下限：独立进程里的 Go 最小服务 bench/e7noop，
+# 和 tianshud 同一套 net/http。12.03 预跑时 baseline 还是同进程的 Python 服务（抢 GIL，比 tianshud 还慢），
+# 那组数作废；那个服务改叫 baseline-py，只作对照，不在 grid 里。
 # 第二部分「开关 eBPF 探针时场景的总时间差」等王浩的 bpf/obs.bpf.c 接上后，在 grid 里加 probe-off、probe-on 两档。
 runner:
   cmd: [python3, bench/e7_noop.py, --mode, "{mode}", --n, "5000"]
