@@ -66,6 +66,13 @@ make bench    # 跑实验
 
 开发和测试一律用模拟模型服务（`tools/mock_llm.py`），不要调真模型。
 
+## 测试平台
+
+- 比赛要求基于国产开源 OS 开发，本项目的平台是 openEuler 24.03 LTS SP3。**判定“通过”以 openEuler 上的结果为准**：验收、`make itest`、场景端到端、`make bench`、从零复现都必须在 openEuler 上跑，记录里写明 openEuler 版本、内核版本和提交号。各人的 openEuler 环境见 `docs/env.md`。
+- 开发机可以是 Ubuntu 等其他 Linux，用来写代码、跑 `make check` 做快速反馈；其他系统上通过，不能代替 openEuler 上的结果。汇报时写清在哪个系统上测的，只在其他系统上验证过的要注明「openEuler 待验证」。
+- 多系统兼容是附加项：在 Ubuntu 24.04 上跑 `make check` 和冒烟测试，结果记进 `docs/compat.md` 的兼容性表。遇到系统差异，测试按环境开关跳过并写明原因，不为它改正式运行的代码路径；差异和处理办法记进兼容性表。
+- 真正起 bubblewrap 的测试要设 `TIANSHU_TEST_BWRAP=1` 才跑，在 openEuler 上必须跑；Ubuntu 默认的 AppArmor 不允许普通用户这样做（#11）。
+
 ## 干完活以后
 
-告诉人：改了哪些文件、怎么验证的（贴 `make check` 的结果）、有哪些不确定的地方。
+告诉人：改了哪些文件、怎么验证的（贴 `make check` 的结果，写明在哪个系统上跑的）、有哪些不确定的地方。
