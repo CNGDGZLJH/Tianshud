@@ -1,0 +1,14 @@
+# 12.03 预跑（docs/notes/2026-12-03-实验预跑.md）：模拟服务、未合并代码的集成分支 an/exp-prerun，只跑场景二。
+# 场景一在真 tianshud 上要等 bash 执行器（Coder、Tester 的工具），这次不进 E2。
+id: E2
+title: 上下文（预跑）
+owner: 安南
+scenario: data
+metrics: [tokens_prompt, tokens_cached, success]
+runner:
+  cmd: [.venv/bin/python, bench/arm.py, --exp, E2, --scenario, data, --task, "{task}", --arm, "{config}",
+        --seed, "{seed}", --run, "{run}", --header]
+  timeout_s: 300
+grid: {B0: {}, share: {}, stable: {}, swap: {}, affinity: {}}
+tasks: [data-001, data-002, data-003, data-004, data-005]
+seeds: [1, 2]

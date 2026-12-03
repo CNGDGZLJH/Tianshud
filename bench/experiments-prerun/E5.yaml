@@ -1,0 +1,13 @@
+# 12.03 预跑：框架原生传消息（B0）对比天枢传句柄（share），场景二。场景一的天枢版还不统计 msg_bytes。
+id: E5
+title: 通信（预跑）
+owner: 安南
+scenario: data
+metrics: [bytes]
+runner:
+  cmd: [.venv/bin/python, bench/arm.py, --exp, E5, --scenario, data, --task, "{task}", --arm, "{config}",
+        --seed, "{seed}", --run, "{run}", --header]
+  timeout_s: 300
+grid: {B0: {}, share: {}}
+tasks: [data-001, data-002, data-003, data-004, data-005]
+seeds: [1, 2]
