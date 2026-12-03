@@ -22,6 +22,7 @@
 """
 
 import argparse
+import collections
 import hashlib
 import json
 import re
@@ -44,8 +45,11 @@ class PrefixCache:
     """按块计算前缀命中：把 prompt 切成定长的块，块哈希串成链，
     从头开始连续命中的块才算命中（和推理引擎的前缀缓存一致）。"""
 
-    def __init__(self):
-        self.keys = set()
+    def __init__(self, capacity=0):
+        # capacity：最多记多少块（LRU 淘汰，和 vLLM 的前缀缓存一样）；0 表示不限。
+        # 不限时缓存亲和（6.6 节）在模拟服务上看不出差别，E2 的亲和一档要给一个容量。
+        self.keys = collections.OrderedDict()
+        self.capacity = capacity
         self.lock = threading.Lock()
 
     def hits(self, prompt):
@@ -56,7 +60,10 @@ class PrefixCache:
                 key = h.hexdigest()
                 if key in self.keys and hit_chars == i:
                     hit_chars = i + CHUNK
-                self.keys.add(key)
+                self.keys[key] = True
+                self.keys.move_to_end(key)
+            while self.capacity and len(self.keys) > self.capacity:
+                self.keys.popitem(last=False)
         total = ntok(prompt)
         return min(ntok(prompt[:hit_chars]) if hit_chars else 0, total), total
 
@@ -144,12 +151,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host="127.0.0.1", port=8900, script=None, delay=True, rules=None):
+def make_server(host="127.0.0.1", port=8900, script=None, delay=True, rules=None, cache_blocks=0):
     """建一个服务（不启动），测试里用 port=0 让系统挑端口。"""
     Handler.script = script or ["好的，任务完成。"]
     Handler.rules = rules or []
     Handler.delay = delay
-    Handler.cache = PrefixCache()
+    Handler.cache = PrefixCache(cache_blocks)
     Handler.turn = 0
     return ThreadingHTTPServer((host, port), Handler)
 
@@ -160,9 +167,10 @@ def main():
     ap.add_argument("--port", type=int, default=8900)
     ap.add_argument("--script", action="append", default=[], help="剧本文件，可以给好几次（写法见文件开头）")
     ap.add_argument("--no-delay", action="store_true", help="不模拟延迟")
+    ap.add_argument("--cache-blocks", type=int, default=0, help="前缀缓存最多记多少块（每块 128 字符，LRU），0 不限")
     a = ap.parse_args()
     script, rules = load_scripts(a.script)
-    srv = make_server(a.host, a.port, script or None, delay=not a.no_delay, rules=rules)
+    srv = make_server(a.host, a.port, script or None, delay=not a.no_delay, rules=rules, cache_blocks=a.cache_blocks)
     print(f"mock_llm 监听 http://{a.host}:{srv.server_address[1]}/v1", flush=True)
     try:
         srv.serve_forever()
