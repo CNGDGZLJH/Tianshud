@@ -113,6 +113,13 @@ func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 	switch req.Op {
 	case "map":
 		v, err = s.LLM.Ctx.Map(id, req.Refs...)
+		if err == nil {
+			// 映射进来的段（工具结果、别人发来的句柄）可能让视图超预算：马上压，视图任何时候都不超预算（第 6 章验收标准）
+			if !s.fitView(w, r, id, 0) {
+				return
+			}
+			v = s.LLM.Ctx.ViewOf(id)
+		}
 	case "unmap":
 		v, err = s.LLM.Ctx.Unmap(id, req.Refs...)
 	case "budget", "compress":

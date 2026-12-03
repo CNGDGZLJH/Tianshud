@@ -115,6 +115,10 @@ func (s *Server) callLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 回复写回视图后也可能超预算，同样马上压，不等下一次调用
+	if !s.fitView(w, r, id, a.Priority) {
+		return
+	}
 	if s.LC != nil {
 		if err := s.LC.AddLLMUsage(id, res.Usage.PromptTokens, res.Usage.CachedTokens(), res.Usage.CompletionTokens); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())

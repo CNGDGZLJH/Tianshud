@@ -59,3 +59,29 @@ func TestBudgetCompressesAndEmitsEvent(t *testing.T) {
 		}
 	}
 }
+
+// 映射工具结果让视图超预算时马上压缩：两次模型调用之间视图也不超预算（第 6 章验收标准第 4 条）。
+func TestMapKeepsViewWithinBudget(t *testing.T) {
+	s := newTestServer(t)
+	if err := s.ST.PutACB(&acb.ACB{ID: "a-1", State: acb.Ready, CgroupPath: "/sys/fs/cgroup/tianshu/a-1"}); err != nil {
+		t.Fatal(err)
+	}
+	m := ctxmgr.NewManager()
+	s.LLM = &LLMService{Ctx: m}
+	if rec := agentReq(s, "POST", "/v1/agents/a-1/ctx", "a-1", `{"op":"budget","budget":3000}`); rec.Code != http.StatusOK {
+		t.Fatalf("设预算失败：%d %s", rec.Code, rec.Body)
+	}
+	for i := range 6 {
+		out, _ := m.PutToolResult("a-1", "read_file", strings.Repeat(string(rune('a'+i))+" ok\n", 1000)) // 约 1000 token
+		rec := agentReq(s, "POST", "/v1/agents/a-1/ctx", "a-1", `{"op":"map","refs":["`+out+`"]}`)
+		var v struct {
+			Tokens int `json:"tokens"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+			t.Fatalf("第 %d 次 map 失败：%d %s", i+1, rec.Code, rec.Body)
+		}
+		if got := m.Tokens(m.ViewOf("a-1")); v.Tokens > 3000 || got > 3000 {
+			t.Fatalf("第 %d 次 map 后视图 %d（返回 %d）token，超了预算 3000", i+1, got, v.Tokens)
+		}
+	}
+}
