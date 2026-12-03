@@ -90,16 +90,19 @@ func (s *Server) getSegment(w http.ResponseWriter, r *http.Request) {
 		"content": seg.Blob, "tokens": seg.Tokens, "taint": seg.Taint})
 }
 
-// modifyView：POST /v1/agents/{id}/ctx，{"op": "map" 或 "unmap", "refs": [段 ID…]} → {"version", "refs"}。
-// map 时系统、共享、任务段在视图里已经有了就不重复映射；历史和工具结果照样追加。
+// modifyView：POST /v1/agents/{id}/ctx → {"version", "refs", "budget", "tokens"}。
+//   - {"op": "map" 或 "unmap", "refs": [段 ID…]}：map 时系统、共享、任务段已经在视图里就不重复映射；
+//   - {"op": "budget", "budget": N}：改预算（0 表示不限），超了马上压缩；
+//   - {"op": "compress"}：超预算时按算法 6.1 压缩，没超什么也不做。
 func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !s.ctxAgent(w, r, id) {
 		return
 	}
 	var req struct {
-		Op   string   `json:"op"`
-		Refs []string `json:"refs"`
+		Op     string   `json:"op"`
+		Refs   []string `json:"refs"`
+		Budget *int     `json:"budget"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -110,17 +113,41 @@ func (s *Server) modifyView(w http.ResponseWriter, r *http.Request) {
 	switch req.Op {
 	case "map":
 		v, err = s.LLM.Ctx.Map(id, req.Refs...)
+		if err == nil {
+			// 映射进来的段（工具结果、别人发来的句柄）可能让视图超预算：马上压，视图任何时候都不超预算（第 6 章验收标准）
+			if !s.fitView(w, r, id, 0) {
+				return
+			}
+			v = s.LLM.Ctx.ViewOf(id)
+		}
 	case "unmap":
 		v, err = s.LLM.Ctx.Unmap(id, req.Refs...)
+	case "budget", "compress":
+		if req.Op == "budget" {
+			if req.Budget == nil || *req.Budget < 0 {
+				writeErr(w, http.StatusBadRequest, "budget 需要一个不小于 0 的 token 数")
+				return
+			}
+			if _, err := s.LLM.Ctx.SetBudget(id, *req.Budget); err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		// 改了预算或者要求压缩：超预算就按算法 6.1 压到预算以内
+		if !s.fitView(w, r, id, 0) {
+			return
+		}
+		v = s.LLM.Ctx.ViewOf(id)
 	default:
-		writeJSON(w, http.StatusNotImplemented, Error{Error: "视图操作现在只支持 map、unmap", Path: r.Method + " " + r.URL.Path})
+		writeJSON(w, http.StatusNotImplemented, Error{Error: "视图操作只支持 map、unmap、budget、compress", Path: r.Method + " " + r.URL.Path})
 		return
 	}
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v.Version, "refs": v.Refs})
+	writeJSON(w, http.StatusOK, map[string]any{"version": v.Version, "refs": v.Refs, "budget": v.Budget,
+		"tokens": s.LLM.Ctx.Tokens(v)})
 }
 
 // viewSeg 是 GET /v1/agents/{id}/ctx 里的一个段（不带正文）。

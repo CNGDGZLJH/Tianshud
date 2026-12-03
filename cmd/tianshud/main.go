@@ -149,6 +149,9 @@ func run(cfgPath string, inputs []string) error {
 	}
 	defer func() { _ = ctxm.Close() }()
 	ctxm.StartGC(time.Minute, ctxmgr.DefaultGrace)
+	if err := applyContextConfig(ctxm, cfg.Context); err != nil {
+		return err
+	}
 	toolService.Results = ctxm
 	srv.Tools = toolService
 	// 模型网关（4.6 节）：与工具结果共用同一个上下文管理器，结果段才能映射进视图。
@@ -156,7 +159,7 @@ func run(cfgPath string, inputs []string) error {
 	if err != nil {
 		return fmt.Errorf("模型网关: %w", err)
 	}
-	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results}
+	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results, SummaryBackend: cfg.Context.SummaryBackend}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

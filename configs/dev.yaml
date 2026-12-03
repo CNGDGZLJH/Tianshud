@@ -6,6 +6,13 @@ data_dir: run/data
 policies_dir: policies
 enforcer: noop            # noop、cgroup、sched_ext（内核路线定下来以后改）
 
+context:                  # 上下文管理器（第 6 章）
+  budget: 0               # 每个 Agent 视图的 token 预算，0 表示不限；超了按算法 6.1 压缩
+  layout: stable          # stable：稳定前缀布局；naive：框架默认顺序（E2 对照）
+  swap_out: true          # 超过 2000 token 的工具结果只给存根，用 ctx_read 换入
+  compress: swap-drop     # 超预算时：swap-drop（换出、丢弃思考）、full（再加摘要）、off
+  summary_backend: ""     # 摘要用的后端，空表示默认后端
+
 gateway:
   default: mock
   max_tokens: 0           # 全局 token 上限，0 表示不限；用真模型做实验时一定要设

@@ -135,6 +135,8 @@ def test_context_read_view_unmap(sock):
     assert ctx.read("seg:9f", 1, 2) == "段 seg:9f 第 1–2 行"
     assert ctx.view()["version"] == 3
     ctx.unmap(["seg:77ab03"])
+    ctx.set_budget(8000)
+    ctx.compress()
     calls = [(m, p, b) for m, p, _, b in FakeDaemon.seen]
     assert calls == [
         ("POST", "/v1/agents/a-1/tool", {"name": "ctx_read", "args": {"id": "seg:9f", "start": 1, "end": 2}}),
@@ -142,4 +144,6 @@ def test_context_read_view_unmap(sock):
         ("GET", "/v1/ctx/segments/seg:77ab03", None),
         ("GET", "/v1/agents/a-1/ctx", None),
         ("POST", "/v1/agents/a-1/ctx", {"op": "unmap", "refs": ["seg:77ab03"]}),
+        ("POST", "/v1/agents/a-1/ctx", {"op": "budget", "budget": 8000}),
+        ("POST", "/v1/agents/a-1/ctx", {"op": "compress"}),
     ]
