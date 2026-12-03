@@ -74,18 +74,7 @@ def share_child(me: tianshu.Agent, out: Path, idx: str) -> None:
         time.sleep(0.2)
 
 
-def wait_go(me: tianshu.Agent, out: Path) -> None:
-    """-tool-input 只能分给 tianshud 启动时已有的 Agent：先报到，等 runner 带着输入重启 tianshud 后放行。"""
-    (out / f"waiting-{me.id}").touch()
-    deadline = time.monotonic() + 120
-    while not (out / "go").exists():
-        if time.monotonic() > deadline:
-            raise TimeoutError("等 runner 放行超时")
-        time.sleep(0.2)
-
-
 def swap(me: tianshu.Agent, out: Path) -> None:
-    wait_go(me, out)
     ctx = me.context()
     ctx.append("system", ROLE)
     res = me.tool("read_file", path="logs/test.log")
@@ -99,7 +88,6 @@ def swap(me: tianshu.Agent, out: Path) -> None:
 
 
 def budget(me: tianshu.Agent, out: Path) -> None:
-    wait_go(me, out)
     ctx = me.context()
     ctx.append("system", ROLE)
     ctx.append("user", "按顺序读 40 次 logs/step.txt，每次读完说一句进度。", kind="task")

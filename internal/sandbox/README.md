@@ -83,10 +83,23 @@ SSE 从连接建立时开始，慢订阅者可能漏收。现场核对历史记�
 `data_dir/tool-audit.jsonl`。同一进程内，实时事件与对应日志行的序号、时间和结论一致；
 守护进程重启后序号重新计数。审计只记录调用元数据，请求参数和文件原文留在日志之外。
 
-正式启动时，可为同一数据库中已有的活动 Agent 添加参数
+**运行时派生的 Agent 读任务工作目录（#8）。** Agent 没有任何 `-tool-input` 分配时，
+`read_file`、`list_dir`、`grep` 改从它 ACB 里的任务工作目录取输入：逻辑路径 `x` 对应
+`<工作目录>/x`（能力表里的 `/work/repo/x`）。工作目录只有本机 root 操作员提交任务时能指定，
+子 Agent 继承父 Agent 的，请求方没有改写入口。读取规则：
+
+- 工作目录本身不能是符号链接，必须归 tianshud 的有效用户所有，组和其他用户不可写（开发机 umask 是 002 时注意）；
+- 用 `openat2` 加 `RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS|RESOLVE_NO_XDEV` 逐层打开，
+  不跟随任何符号链接、不越出工作目录、不跨挂载点；只读单链接的普通文件（硬链接、FIFO、设备一律当未分配）；
+- `list_dir`、`grep` 遍历时按能力表剪掉不可读的路径（如 `**/.git`），最多 16 层、访问 16384 个目录项、列出 4096 个文件；
+- 文件在每次调用时打开，不像 `-tool-input` 那样在启动时固定句柄：任务运行中改了工作目录里的文件，Agent 读到的是新内容。
+
+单元测试 `go test ./internal/sandbox -run Workdir`；起 bubblewrap 的 `TestWorkdirReadAndGrepBwrap` 要设 `TIANSHU_TEST_BWRAP=1`，在 openEuler 上跑。
+
+调试时仍可为同一数据库中已有的活动 Agent 添加参数
 `-tool-input 'a-7:src/demo=/srv/tianshu/fixtures/demo.txt'`（可重复）。
 先核对实际 Agent ID，将宿主路径指向运维控制的普通文件。分配在本次启动期间有效；
-未分配的逻辑路径返回 403。调用进程需要拥有 socket 的连接权限，并位于
+有分配的 Agent 只看分配表、不再读工作目录，未分配的逻辑路径返回 403。调用进程需要拥有 socket 的连接权限，并位于
 该 Agent 的 cgroup 中。身份检查使用 Unix 对端凭据及 `SO_PEERPIDFD`；
 内核不能确认对端身份时拒绝调用。SDK 收到的结果段保存在本次进程的内存中。
 

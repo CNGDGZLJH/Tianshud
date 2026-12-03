@@ -78,21 +78,22 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	}
 	files = append(files, audit)
 	ready = true
+	workdir := func(id string) (string, error) {
+		a, err := st.GetACB(id)
+		if err != nil {
+			return "", err
+		}
+		return a.Workdir, nil
+	}
 	service := &api.ToolService{
 		Executor: &policy.Executor{Policies: policies, Tools: map[string]policy.ToolBuilder{
 			"read_file": policy.BuildReadFile, "list_dir": policy.BuildListDir, "grep": policy.BuildGrep,
-		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead}}},
+		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead, Workdir: workdir}}},
 		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
 	}
 	if cfg.M1WorkRoot != "" {
 		service.Executor.Tools["bash"] = policy.BuildM1Command
-		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: func(id string) (string, error) {
-			a, err := st.GetACB(id)
-			if err != nil {
-				return "", err
-			}
-			return a.Workdir, nil
-		}}}
+		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: workdir}}
 	}
 	return service, closeAll, nil
 }

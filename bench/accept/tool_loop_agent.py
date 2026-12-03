@@ -2,7 +2,7 @@
 
 用法：tool_loop_agent.py <sdk|langgraph> <输出目录>
 
-先报到、等 runner 带着 -tool-input 重启 tianshud 后放行（同 ch6_agent.py 的 wait_go）。之后由模型决定调什么工具：
+只读工具直接读任务工作目录（#8）。由模型决定调什么工具：
 每轮把模型要的工具交给 tianshud 执行，结果作为段映射进视图，再问模型，直到模型给出不调工具的回复。
 """
 
@@ -18,7 +18,6 @@ REPO = HERE.parents[2]
 for p in ("sdk/python", "adapters/langgraph", "bench/accept"):
     sys.path.insert(0, str(REPO / p))
 
-from ch6_agent import wait_go  # noqa: E402
 
 import tianshu  # noqa: E402
 
@@ -73,7 +72,6 @@ def main() -> int:
     mode, out = sys.argv[1], Path(sys.argv[2])
     me = tianshu.connect().self()
     try:
-        wait_go(me, out)
         r = via_sdk(me) if mode == "sdk" else via_langgraph(me)
         result = {"agent": me.id, **r, "view": me.context().view()}
     except Exception:  # noqa: BLE001

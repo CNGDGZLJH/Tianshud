@@ -1,7 +1,7 @@
 """框架适配器带工具调用的实机验证：LangGraph 和 AutoGen 的 tianshu_tools() 经真 tianshud 进沙箱。
 
 每种适配器起一套模拟服务和 tianshud（数据目录从空的开始），提交一个 planner 角色的任务跑 adapters_agent.py；
-Agent 报到后带着 -tool-input 重启 tianshud，把一个两文件的小仓库分给它，再放行。判定：
+两文件的小仓库放在任务工作目录的 repo/ 下，运行时派生的 Agent 直接用只读工具读（#8）。判定：
     list_dir 列出两个文件；read_file 读回原文；grep 找到 calc.py 里 def add 那一行；
     bash 不在 planner 的能力表里，被拒；三个成功的工具结果都已经作为段映射进 Agent 的视图。
 tianshud 要 root，在 openEuler 虚拟机里跑（先 make build）：
@@ -60,10 +60,6 @@ def run(base: Path, mode: str) -> dict:
                 "workdir": str(out),
             },
         )
-        wait_for(lambda: bool(list(out.glob("waiting-*"))), 60, "Agent 报到")
-        agent = next(out.glob("waiting-*")).name.removeprefix("waiting-")
-        d.restart([f"{agent}:repo/{n}={out / 'repo' / n}" for n in ("calc.py", "util.py")])
-        (out / "go").touch()
         wait_for(lambda: (out / f"{mode}.json").exists(), 120, f"{mode} 的结果")
     r = load(out, mode)
     return {**judge(r), "raw": r}
