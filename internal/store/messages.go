@@ -15,11 +15,10 @@ type MessageRow struct {
 	Payload string
 }
 
-// AppendMessage 投递前落盘。id 重复时忽略（幂等，重启重投不会重复写）。
+// AppendMessage 投递前落盘。重复 ID 返回错误，避免两个信封共用一个确认位。
 func (s *Store) AppendMessage(id, to, topic, payload string) error {
 	_, err := s.db.Exec(
-		`INSERT INTO messages(id,to_agent,topic,json,delivered,at) VALUES(?,?,?,?,0,?)
-		 ON CONFLICT(id) DO NOTHING`,
+		`INSERT INTO messages(id,to_agent,topic,json,delivered,at) VALUES(?,?,?,?,0,?)`,
 		id, to, topic, payload, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("store: 追加消息 %s: %w", id, err)
@@ -30,7 +29,7 @@ func (s *Store) AppendMessage(id, to, topic, payload string) error {
 // PendingMessages 返回所有未投递的消息（重启恢复用），按写入顺序。
 func (s *Store) PendingMessages() ([]MessageRow, error) {
 	rows, err := s.db.Query(
-		`SELECT id,to_agent,topic,json FROM messages WHERE delivered=0 ORDER BY at, id`)
+		`SELECT id,to_agent,topic,json FROM messages WHERE delivered=0 ORDER BY rowid`)
 	if err != nil {
 		return nil, fmt.Errorf("store: 查未投递消息: %w", err)
 	}

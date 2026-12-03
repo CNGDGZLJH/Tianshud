@@ -128,6 +128,10 @@ func run(cfgPath string, inputs []string) error {
 	defer func() { _ = l.Close() }()
 	// 通信总线（第 7 章）：消息先落 SQLite 再投递，重启恢复未投递；
 	// recv 阻塞/唤醒经回调改 ACB 状态（THINKING→WAITING→READY）。
+	if enf.Name() == "cgroup" {
+		fb.restoreWeight = cgm.SetCPUWeight
+	}
+
 	mb, err := bus.NewMemBus(
 		bus.WithLog(bus.NewStoreLog(st)),
 		bus.WithRecvWait(lc.BeginRecvWait),

@@ -3,7 +3,10 @@
 package supervisor
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -31,7 +34,7 @@ type Supervisor struct {
 	maxRes int
 	window time.Duration
 	// failures 记录窗口内的失败时刻（重启次数 = 窗口内计数；
-	// ACB.Restarts 是终身累计，两者都参与判断，取严）。
+	// ACB.Restarts 单独记录累计次数）。
 	failures map[string][]time.Time
 	// 等待：escalate 到根之后 Agent 标 EXITED(crash)。
 	quiet bool // 测试用：跳过 backoff 睡眠
@@ -89,10 +92,10 @@ func (s *Supervisor) OnFailure(id, reason string) {
 	}
 	s.mu.Unlock()
 
-	// 终身重启上限（ACB.Restarts）与窗口内失败频率上限，取严。
+	// 按窗口内的失败频率判断。
 	// 失败次数 = 重启次数 + 1：第 maxRes+1 次失败（即 maxRes 次重启都没救活）
 	// 才 escalate，与 M1 验收 4 "重启 3 次后 EXITED(crash)" 对齐。
-	if a.Restarts >= s.maxRes || inWindow > s.maxRes {
+	if strat == Escalate || inWindow > s.maxRes {
 		s.escalate(a, strat, reason)
 		return
 	}
@@ -110,7 +113,11 @@ func (s *Supervisor) OnFailure(id, reason string) {
 		if vid != a.ID {
 			_ = s.lc.Kill(vid, "restart") // kill_cgroup(v)
 		}
-		s.restoreCheckpoint(vid) // restore_checkpoint(v, last_good_step(v))
+		if err := s.restoreCheckpoint(vid); err != nil {
+			slog.Error("恢复检查点步号失败", "agent", vid, "err", err)
+			_ = s.lc.Transit(vid, acb.Exited, "crash")
+			continue
+		}
 		s.sleepBackoff(vid)
 		if err := s.lc.Restart(vid); err != nil {
 			// 起不来：标 EXITED(crash)，不再循环（防死循环）
@@ -136,7 +143,7 @@ func (s *Supervisor) escalate(a *acb.ACB, strat Strategy, reason string) {
 func (s *Supervisor) laterSiblings(a *acb.ACB) []string {
 	var out []string
 	for _, b := range s.lc.List() {
-		if b.Parent == a.Parent && b.Created.After(a.Created) && b.ID != a.ID {
+		if b.State != acb.Exited && b.Parent == a.Parent && b.Created.After(a.Created) && b.ID != a.ID {
 			out = append(out, b.ID)
 		}
 	}
@@ -146,15 +153,15 @@ func (s *Supervisor) laterSiblings(a *acb.ACB) []string {
 
 // restoreCheckpoint：第 1 周实现 = 把 ACB.Step 回退到最后检查点步号。
 // blob 的上下文恢复是第 5/6 章（王浩/安南）接管的扩展点。
-func (s *Supervisor) restoreCheckpoint(id string) {
+func (s *Supervisor) restoreCheckpoint(id string) error {
 	ck, err := s.st.LastCheckpoint(id)
-	if err != nil {
-		return // 没有检查点：从头再来
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.lc.RestoreStep(id, 0)
 	}
-	// Step 回退需要经 Transit 落盘；这里通过 Get+直接字段写回（lifecycle 未暴露
-	// SetStep，第 2 周补 API；当前先记 transitions 审计一条）。
-	_ = s.st.AppendTransition(id, acb.Failed, acb.Failed,
-		fmt.Sprintf("restore_checkpoint step=%d", ck.Step))
+	if err != nil {
+		return err
+	}
+	return s.lc.RestoreStep(id, ck.Step)
 }
 
 func (s *Supervisor) sleepBackoff(id string) {

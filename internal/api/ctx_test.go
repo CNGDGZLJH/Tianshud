@@ -72,3 +72,33 @@ func TestContextEndpoints(t *testing.T) {
 		t.Fatalf("未知 kind 应当返回 400，实际 %d", rec.Code)
 	}
 }
+
+func TestBusGrantsOnlyReceivedRefs(t *testing.T) {
+	s, _ := newBusServer(t)
+	s.LLM = &LLMService{Ctx: ctxmgr.NewManager()}
+	for _, id := range []string{"sender", "receiver", "other"} {
+		if err := s.ST.PutACB(&acb.ACB{ID: id, State: acb.Ready, CgroupPath: "/sys/fs/cgroup/tianshu/" + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := s.LLM.Ctx.Put(ctxmgr.Task, "user", "sender", "plan")
+	if _, err := s.LLM.Ctx.AppendTo("sender", ref); err != nil {
+		t.Fatal(err)
+	}
+	mapBody := `{"op":"map","refs":["` + ref + `"]}`
+	send := `{"from":"sender","to":"receiver","refs":["` + ref + `"]}`
+	check := func(agent, method, path, body string, want int) {
+		t.Helper()
+		rec := agentReq(s, method, path, agent, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body)
+		}
+	}
+	check("receiver", "POST", "/v1/agents/receiver/ctx", mapBody, 403)
+	check("other", "POST", "/v1/bus/send", send, 403)
+	check("sender", "POST", "/v1/bus/send", send, 200)
+	check("other", "GET", "/v1/bus/recv?agent=receiver", "", 403)
+	check("receiver", "GET", "/v1/bus/recv?agent=receiver", "", 200)
+	check("receiver", "POST", "/v1/agents/receiver/ctx", mapBody, 200)
+	check("other", "POST", "/v1/agents/other/ctx", mapBody, 403)
+}

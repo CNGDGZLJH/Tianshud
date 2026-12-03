@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"testing"
+	"time"
 
 	"tianshu/internal/store"
 )
@@ -50,5 +51,56 @@ func TestPersistenceRestart(t *testing.T) {
 	cancel()
 	if _, err := b3.Recv(cctx, "a-1"); err == nil {
 		t.Fatal("投递完成后不应再有未投递消息")
+	}
+}
+
+func TestRejectedAndMulticastRecovery(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	open := func() *MemBus {
+		b, e := NewMemBus(WithLog(NewStoreLog(st)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	b := open()
+	for range MailboxCap {
+		if err = b.Send(ctx, Message{To: "full"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = b.Send(ctx, Message{To: "full", Text: "rejected"}); err != ErrBusy {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		if err = b.Subscribe(id, "topic"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = b.Publish(ctx, Message{Topic: "topic", Text: "broadcast"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.Recv(ctx, "one"); err != nil {
+		t.Fatal(err)
+	}
+	b = open()
+	m, e := b.Recv(ctx, "two")
+	if e != nil || m.Text != "broadcast" {
+		t.Fatalf("%+v %v", m, e)
+	}
+	rows, e := st.PendingMessages()
+	if e != nil || len(rows) != MailboxCap {
+		t.Fatalf("pending=%d err=%v", len(rows), e)
+	}
+	for _, r := range rows {
+		if r.To != "full" {
+			t.Fatal(r)
+		}
 	}
 }
