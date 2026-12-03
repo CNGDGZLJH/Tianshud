@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"tianshu/internal/acb"
@@ -85,14 +88,58 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
 	}
 	if cfg.M1WorkRoot != "" {
-		service.Executor.Tools["bash"] = policy.BuildM1Command
-		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: func(id string) (string, error) {
+		lookup := func(id string) (string, error) {
 			a, err := st.GetACB(id)
 			if err != nil {
 				return "", err
 			}
 			return a.Workdir, nil
-		}}}
+		}
+		// bash：M1 白名单命令照旧走工作区执行器，其余命令走通用 L1 受限执行（issue #7）。
+		bash, err := openBashRunner(cfg, &sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: lookup}, lookup)
+		if err != nil {
+			return nil, nil, err
+		}
+		files = append(files, bash.log)
+		service.Executor.Tools["bash"] = policy.BuildBash
+		service.Executor.Runners = []sandbox.Runner{bash.runner}
 	}
 	return service, closeAll, nil
+}
+
+type bashRunner struct {
+	runner *sandbox.BashRunner
+	log    *os.File
+}
+
+// openBashRunner 装配通用 bash 的 L1 执行器：快照放 data_dir/l1-snapshots，
+// 每次执行的记录（退出码、超时、OOM 次数、快照、回滚）追加到 data_dir/bash-exec.jsonl。
+// 以 root 运行时每次执行单独建工具 cgroup（/sys/fs/cgroup/tianshu/tools 下），限制内存和进程数。
+func openBashRunner(cfg *config.Config, next sandbox.Runner, lookup func(string) (string, error)) (*bashRunner, error) {
+	log, err := os.OpenFile(filepath.Join(cfg.DataDir, "bash-exec.jsonl"),
+		os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("打开 bash 执行记录: %w", err)
+	}
+	var mu sync.Mutex
+	r := &sandbox.BashRunner{
+		Root: cfg.M1WorkRoot, Lookup: lookup, Next: next,
+		SnapshotRoot: filepath.Join(cfg.DataDir, "l1-snapshots"),
+		Record: func(rec sandbox.BashRecord) {
+			b, err := json.Marshal(rec)
+			if err != nil {
+				slog.Error("编码 bash 执行记录", "err", err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if _, err := log.Write(append(b, '\n')); err != nil {
+				slog.Error("写 bash 执行记录", "err", err)
+			}
+		},
+	}
+	if os.Geteuid() == 0 {
+		r.CgroupParent = "/sys/fs/cgroup/tianshu/tools"
+	}
+	return &bashRunner{runner: r, log: log}, nil
 }
