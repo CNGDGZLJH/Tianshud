@@ -20,8 +20,13 @@ func BuildM1Command(c *Capability, args map[string]any) (sandbox.Spec, error) {
 	if c.Role == "coder" && strings.HasPrefix(v, "git apply <<'EOF'\n") && strings.HasSuffix(v, "EOF") {
 		return sandbox.Spec{Cmd: []string{"apply", strings.TrimSuffix(strings.TrimPrefix(v, "git apply <<'EOF'\n"), "EOF")}}, nil
 	}
-	if c.Role == "tester" && strings.HasPrefix(v, "python3 - <<'EOF'\n") && strings.HasSuffix(v, "EOF") {
-		return sandbox.Spec{Cmd: []string{"test", strings.TrimSuffix(strings.TrimPrefix(v, "python3 - <<'EOF'\n"), "EOF")}}, nil
+	if (c.Role == "tester" || c.Role == "analyst") && strings.HasPrefix(v, "python3 - <<'EOF'\n") && strings.HasSuffix(v, "EOF") {
+		op := "test"
+		if c.Role == "analyst" {
+			// 场景二的 Analyst：只读任务数据目录，用标准库 Python 算数（issue #7）
+			op = "analyze"
+		}
+		return sandbox.Spec{Cmd: []string{op, strings.TrimSuffix(strings.TrimPrefix(v, "python3 - <<'EOF'\n"), "EOF")}}, nil
 	}
 	return sandbox.Spec{}, fmt.Errorf("%w: M1 命令不在白名单", ErrToolDenied)
 }

@@ -1,0 +1,15 @@
+# 场景二 Analyst（M1 受限执行，issue #7）：bash 只认 python3 - <<'EOF' 的标准库脚本，
+# 在 L1 里执行；任务数据目录只读，/tmp 私有，无网络。通用 bash 的 L3 版本见 policies/。
+role: analyst
+sandbox:
+  default: 1
+resources:
+  mem_max: 1GiB
+  pids_max: 64
+tools:
+  allow: [read_file, bash]
+fs:
+  ro: [/work/repo]
+  rw: [/tmp]
+  never: ["**/.git", "**/.env", "~/.ssh", "~/.aws"]
+audit: full
