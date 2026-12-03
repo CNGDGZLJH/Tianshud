@@ -88,11 +88,12 @@ type Message struct {
 
 // Manager 管理全部段和每个 Agent 的当前视图。并发安全。
 type Manager struct {
-	mu    sync.Mutex
-	segs  map[string]*Segment
-	seq   uint64
-	views map[string]*View   // 每个 Agent 当前的视图
-	hist  map[string][]*View // 只放内存时保留的旧版本；持久化时旧版本在 view_versions 表
+	grants map[string]map[string]bool
+	mu     sync.Mutex
+	segs   map[string]*Segment
+	seq    uint64
+	views  map[string]*View   // 每个 Agent 当前的视图
+	hist   map[string][]*View // 只放内存时保留的旧版本；持久化时旧版本在 view_versions 表
 
 	// Policy 是上下文管理的开关（E2 消融实验用）；DefaultBudget 是新视图的 token 预算，0 表示不限。
 	// 都在开始服务前设好，之后不改。
@@ -108,7 +109,7 @@ type Manager struct {
 
 // NewManager 新建一个只放内存的管理器。
 func NewManager() *Manager {
-	return &Manager{segs: map[string]*Segment{}, views: map[string]*View{}, hist: map[string][]*View{}, now: time.Now}
+	return &Manager{grants: map[string]map[string]bool{}, segs: map[string]*Segment{}, views: map[string]*View{}, hist: map[string][]*View{}, now: time.Now}
 }
 
 // BlobHash 返回正文的 SHA-256（十六进制）。
@@ -518,4 +519,22 @@ type Compressor interface {
 	Name() string
 	// Fit 把视图压到预算以内，返回新版本的视图。
 	Fit(m *Manager, v *View) (*View, error)
+}
+
+// Grant 授权接收方映射句柄。段正文仍由同一份 Segment 保存。
+func (m *Manager) Grant(agent string, refs []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.grants[agent] == nil {
+		m.grants[agent] = map[string]bool{}
+	}
+	for _, id := range refs {
+		m.grants[agent][id] = true
+	}
+}
+func (m *Manager) MayMap(agent, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.segs[id]
+	return s != nil && (s.Owner == agent || s.Owner == "" || m.grants[agent][id])
 }

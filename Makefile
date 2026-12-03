@@ -37,7 +37,7 @@ pytest:
 
 itest:  ## 需要 root 的集成测试（建 cgroup、起 microVM）
 	@if [ "$$(id -u)" != 0 ]; then echo "itest 需要 root：sudo make itest"; exit 1; fi
-	$(GO) test ./...
+	$(GO) test -tags itest -count=1 ./...
 
 check: fmt-check vet lint test  ## 推送前的全部检查（pre-push 钩子会跑它）
 
