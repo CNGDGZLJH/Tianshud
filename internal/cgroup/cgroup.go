@@ -86,7 +86,16 @@ func readControllers(dir, file string) (map[string]bool, error) {
 
 // Create 建一个 Agent 子 cgroup（name 形如 a-<id>）。
 func (m *Manager) Create(name string) error {
-	return os.MkdirAll(filepath.Join(m.Root, name), 0o755)
+	dir := filepath.Join(m.Root, name)
+	err := os.Mkdir(dir, 0755)
+	if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// rmdir 仅能删除空 cgroup，保留仍有进程或子组的旧现场。
+	if err := os.Remove(dir); err != nil {
+		return fmt.Errorf("create fresh cgroup %s: %w", name, err)
+	}
+	return os.Mkdir(dir, 0755)
 }
 
 // Remove 杀掉组内全部进程、等 cgroup.procs 清空后删除目录。
@@ -281,4 +290,9 @@ func readIntFile(path string) (int64, error) {
 		return 0, err
 	}
 	return strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+}
+
+// OOMKills 返回内核累计计数，进程启动前采样用于区分不同代。
+func (m *Manager) OOMKills(id string) (int64, error) {
+	return readKV(filepath.Join(m.Root, id, "memory.events"), "oom_kill")
 }

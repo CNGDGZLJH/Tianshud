@@ -305,15 +305,16 @@ func (s *Server) transitionsAgent(w http.ResponseWriter, r *http.Request) {
 // ---- tasks ----
 
 type createTaskReq struct {
-	ID      string          `json:"id,omitempty"`
-	Role    string          `json:"role"`
-	Parent  string          `json:"parent,omitempty"`
-	Deps    []string        `json:"deps,omitempty"`
-	Prompt  string          `json:"prompt,omitempty"`
-	Program []string        `json:"program,omitempty"`
-	Workdir string          `json:"workdir,omitempty"`
-	Est     float64         `json:"est,omitempty"`
-	Demand  sched.Resources `json:"demand,omitempty"`
+	TimeoutS int             `json:"timeout_s,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	Role     string          `json:"role"`
+	Parent   string          `json:"parent,omitempty"`
+	Deps     []string        `json:"deps,omitempty"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Program  []string        `json:"program,omitempty"`
+	Workdir  string          `json:"workdir,omitempty"`
+	Est      float64         `json:"est,omitempty"`
+	Demand   sched.Resources `json:"demand,omitempty"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -324,6 +325,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req createTaskReq
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.TimeoutS < 0 || req.TimeoutS > 2147483647 || req.Demand.Mem < 0 || req.Demand.Mem >= 1<<63 {
+		writeErr(w, http.StatusBadRequest, "invalid task resource limit")
 		return
 	}
 	if req.Program != nil || req.Workdir != "" {
@@ -347,7 +352,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t := &sched.Task{
 		ID: req.ID, Role: req.Role, Parent: req.Parent,
-		Program: req.Program, Workdir: req.Workdir, Deps: req.Deps, Prompt: req.Prompt, Est: req.Est, Demand: req.Demand,
+		TimeoutS: req.TimeoutS, Program: req.Program, Workdir: req.Workdir, Deps: req.Deps, Prompt: req.Prompt, Est: req.Est, Demand: req.Demand,
 	}
 	if err := s.SC.Submit(t); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())

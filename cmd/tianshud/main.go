@@ -197,7 +197,7 @@ func taskStarter(lc *lifecycle.Manager, bind func(string, string),
 		if len(argv) == 0 {
 			argv = []string{"sleep", fmt.Sprintf("%g", t.Est)}
 		}
-		a, err := lc.Spawn(lifecycle.SpawnRequest{Role: t.Role, Policy: "default", TaskID: t.ID, Workdir: t.Workdir, Cmd: argv})
+		a, err := lc.Spawn(lifecycle.SpawnRequest{Role: t.Role, Policy: "default", Quota: acb.Quota{MemMax: int64(t.Demand.Mem)}, TaskID: t.ID, Workdir: t.Workdir, Cmd: argv})
 		if err != nil {
 			fail(t.ID)
 			slog.Warn("sched: spawn for task failed", "task", t.ID, "err", err)
@@ -205,7 +205,11 @@ func taskStarter(lc *lifecycle.Manager, bind func(string, string),
 		}
 		bind(t.ID, a.ID)
 		go func(taskID, agentID string, started time.Time) {
-			st := waitTerminal(lc, agentID, 10*time.Minute)
+			limit := 10 * time.Minute
+			if t.TimeoutS > 0 {
+				limit = time.Duration(t.TimeoutS) * time.Second
+			}
+			st := waitTerminal(lc, agentID, limit)
 			elapsed := time.Since(started)
 			switch st {
 			case acb.Exited:
@@ -233,6 +237,14 @@ func waitTerminal(lc *lifecycle.Manager, id string, max time.Duration) acb.State
 			return acb.Exited
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	if err := lc.Kill(id, "timeout"); err != nil {
+		slog.Error("task timeout cleanup", "agent", id, "err", err)
+	} else {
+		state := acb.Exited
+		if _, err := lc.Wait(id, &state, 5*time.Second); err != nil {
+			slog.Error("waiting for timeout cleanup", "agent", id, "err", err)
+		}
 	}
 	return acb.Failed
 }

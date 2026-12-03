@@ -125,7 +125,7 @@ func (s *Supervisor) OnFailure(id, reason string) {
 func (s *Supervisor) escalate(a *acb.ACB, strat Strategy, reason string) {
 	if strat == Escalate || a.Parent == "" || strat == OneForOne || strat == RestForOne {
 		// 达到上限：无论策略，失败者本身 EXITED(crash)（表 3.2 FAILED→EXITED）
-		_ = s.lc.Transit(a.ID, acb.Exited, "crash")
+		_ = s.lc.Transit(a.ID, acb.Exited, reason)
 	}
 	if a.Parent != "" && strat == Escalate {
 		s.lc.OnFailed(a.Parent, fmt.Sprintf("child %s: %s", a.ID, reason))
