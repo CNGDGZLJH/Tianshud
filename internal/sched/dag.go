@@ -45,15 +45,16 @@ const (
 
 // Task 对应定义 4.1（internal/sched/task.go 的内容并入本文件，第 1 周不再拆）。
 type Task struct {
-	ID      string    `json:"id"`
-	Parent  string    `json:"parent,omitempty"` // 派生它的任务
-	Role    string    `json:"role"`
-	Deps    []string  `json:"deps,omitempty"`
-	Prompt  string    `json:"prompt,omitempty"`
-	Program []string  `json:"program,omitempty"`
-	Workdir string    `json:"workdir,omitempty"`
-	CtxRefs []string  `json:"ctx_refs,omitempty"`
-	Demand  Resources `json:"demand"`
+	TimeoutS int       `json:"timeout_s,omitempty"`
+	ID       string    `json:"id"`
+	Parent   string    `json:"parent,omitempty"` // 派生它的任务
+	Role     string    `json:"role"`
+	Deps     []string  `json:"deps,omitempty"`
+	Prompt   string    `json:"prompt,omitempty"`
+	Program  []string  `json:"program,omitempty"`
+	Workdir  string    `json:"workdir,omitempty"`
+	CtxRefs  []string  `json:"ctx_refs,omitempty"`
+	Demand   Resources `json:"demand"`
 	// Est 是首次执行前的时长估计（秒）。规划定义 4.1 未含此字段，作为可缺省
 	// 新增字段提交（冻结规则允许"只增"），缺省 1.0。
 	Est   float64   `json:"est,omitempty"`

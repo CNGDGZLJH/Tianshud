@@ -31,8 +31,9 @@ type Manager struct {
 	cg        *cgroup.Manager
 	acbs      map[string]*acb.ACB
 	cmds      map[string]*exec.Cmd // 运行中的进程（Recover 收养的没有）
-	gens      map[string]int       // 代数：Restart 后旧 watch 结果作废
-	killed    map[string]bool      // Kill 与 watch 的会合标记
+	oomBase   map[string]int64
+	gens      map[string]int    // 代数：Restart 后旧 watch 结果作废
+	killed    map[string]string // Kill 与 watch 的会合标记
 	recvWaits map[string]*recvWait
 	waiters   map[string]map[chan struct{}]bool
 
@@ -45,8 +46,9 @@ func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
 		store: st, cg: cg,
 		acbs:      map[string]*acb.ACB{},
 		cmds:      map[string]*exec.Cmd{},
+		oomBase:   map[string]int64{},
 		gens:      map[string]int{},
-		killed:    map[string]bool{},
+		killed:    map[string]string{},
 		recvWaits: map[string]*recvWait{},
 		waiters:   map[string]map[chan struct{}]bool{},
 	}
@@ -77,6 +79,9 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 		if !ok {
 			return nil, fmt.Errorf("spawn: parent %s not found", req.Parent)
 		}
+		if parent.Quota.MemMax > 0 && (req.Quota.MemMax <= 0 || req.Quota.MemMax > parent.Quota.MemMax) {
+			req.Quota.MemMax = parent.Quota.MemMax
+		}
 		if req.Workdir == "" {
 			req.Workdir = parent.Workdir
 		}
@@ -106,7 +111,10 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 		_ = m.cg.SetMemHigh(id, req.Quota.MemHigh)
 	}
 	if req.Quota.MemMax > 0 {
-		_ = m.cg.SetMemMax(id, req.Quota.MemMax)
+		if err := m.cg.SetMemMax(id, req.Quota.MemMax); err != nil {
+			_ = m.cg.Remove(id)
+			return nil, err
+		}
 	}
 	if req.Quota.PidsMax > 0 {
 		_ = m.cg.SetPidsMax(id, req.Quota.PidsMax)
@@ -127,6 +135,11 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
 		cmd.Stderr = os.Stderr
 	}
+	base, err := m.cg.OOMKills(id)
+	if err != nil {
+		return nil, err
+	}
+	m.oomBase[id] = base
 	if err := cmd.Start(); err != nil {
 		_ = m.cg.Remove(id)
 		return nil, fmt.Errorf("spawn: start: %w", err)
@@ -174,10 +187,10 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 	}
 	delete(m.cmds, id)
 
-	if m.killed[id] {
+	if reason := m.killed[id]; reason != "" {
 		delete(m.killed, id)
 		a.ExitCode = code
-		_ = m.transitLocked(a, acb.Exited, "killed")
+		_ = m.transitLocked(a, acb.Exited, reason)
 		return
 	}
 	a.ExitCode = code
@@ -187,10 +200,14 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 	}
 	// 非零退出 = crash（表 3.2：→FAILED，交给 supervisor；0/1 语义歧义已按
 	// "0 正常 / 非 0 异常"实现，11.20 冻结前群里确认）
-	_ = m.transitLocked(a, acb.Failed, "crash")
+	reason := "crash"
+	if total, e := m.cg.OOMKills(id); e == nil && total > m.oomBase[id] {
+		reason = "oom"
+	}
+	_ = m.transitLocked(a, acb.Failed, reason)
 	if m.OnFailed != nil {
 		fn := m.OnFailed
-		go fn(id, "crash")
+		go fn(id, reason)
 	}
 }
 
@@ -213,7 +230,7 @@ func (m *Manager) transitLocked(a *acb.ACB, to acb.State, reason string) error {
 	// 唯一例外：Kill 语义下任何非终态都能到 EXITED(killed)。
 	// 表 3.1 里 ACTING 没有 →EXITED 边（PDF 原文如此，待全组表决），
 	// 但 tsctl kill 不能因此卡死。
-	force := to == acb.Exited && reason == "killed"
+	force := to == acb.Exited && (reason == "killed" || reason == "timeout")
 	if !force && !acb.CanTransit(from, to) {
 		return fmt.Errorf("%w: %s -> %s (%s)", ErrBadTransit, a.ID, from, to)
 	}
@@ -298,21 +315,17 @@ func (m *Manager) Kill(id, reason string) error {
 		m.mu.Unlock()
 		return nil
 	}
-	m.killed[id] = true
-	cmd := m.cmds[id]
-	m.mu.Unlock()
-
+	if reason != "timeout" {
+		reason = "killed"
+	}
+	defer m.mu.Unlock()
 	if err := m.cg.Kill(id); err != nil && !errors.Is(err, syscall.ESRCH) {
-		// 组可能已空；继续收敛状态
-		_ = err
+		return fmt.Errorf("kill %s: %w", id, err)
 	}
-	if cmd == nil {
-		// Recover 收养的进程没有 watch，直接落状态
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		delete(m.killed, id)
-		return m.transitLocked(m.acbs[id], acb.Exited, "killed")
+	if m.cmds[id] == nil {
+		return m.transitLocked(a, acb.Exited, reason)
 	}
+	m.killed[id] = reason
 	return nil
 }
 
@@ -368,12 +381,17 @@ func (m *Manager) Restart(id string) error {
 	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
 		cmd.Stderr = os.Stderr
 	}
+	base, err := m.cg.OOMKills(id)
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("restart: start: %w", err)
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.oomBase[id] = base
 	a.PID = cmd.Process.Pid
 	a.Restarts++
 	m.cmds[id] = cmd
@@ -476,13 +494,6 @@ func (m *Manager) UpdateUsage(id string) {
 	}
 	a.Usage.CPUUsec = st.CPUUsec
 	a.Usage.MemPeak = st.MemPeak
-	if st.OOMKills > 0 && a.State != acb.Failed {
-		_ = m.transitLocked(a, acb.Failed, "oom")
-		if m.OnFailed != nil {
-			fn := m.OnFailed
-			go fn(id, "oom")
-		}
-	}
 	_ = m.store.PutACB(a)
 }
 
