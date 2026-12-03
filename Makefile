@@ -19,12 +19,17 @@ setup:  ## 第一次用：建 .venv、装开发依赖、装 git 钩子、检查�
 	@bash scripts/setup-dev.sh
 
 build: bpf  ## 编译 tianshud、tsctl、tsagent 到 bin/
-	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/tianshud ./cmd/tsctl ./guest/tsagent
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/tianshud ./cmd/tsctl ./cmd/tsbpf ./guest/tsagent
 
-bpf:  ## 生成 eBPF 的 Go 绑定（bpf/ 下还没有程序时跳过）
+bpf:  ## 编译 bpf/*.bpf.c 到 bpf/build/（要 clang、bpftool 和内核 BTF；缺了就跳过，只影响 eBPF 功能）
 	@if ls bpf/*.bpf.c >/dev/null 2>&1; then \
-		command -v clang >/dev/null || { echo "需要 clang 才能编 eBPF"; exit 1; }; \
-		$(GO) generate ./internal/...; \
+		if command -v clang >/dev/null && command -v bpftool >/dev/null && [ -r /sys/kernel/btf/vmlinux ]; then \
+			mkdir -p bpf/build && \
+			bpftool btf dump file /sys/kernel/btf/vmlinux format c > bpf/build/vmlinux.h && \
+			for f in bpf/*.bpf.c; do \
+				clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -Wall -Werror -c $$f -o bpf/build/$$(basename $$f .c).o || exit 1; \
+			done; \
+		else echo "跳过 eBPF：需要 clang、bpftool 和可读的 /sys/kernel/btf/vmlinux（root 或 openEuler 上 make bpf）"; fi; \
 	fi
 
 test: gotest pytest  ## 不需要 root 的单元测试
