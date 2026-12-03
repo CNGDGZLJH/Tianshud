@@ -76,6 +76,7 @@ def test_task_fixed_end_to_end(daemon, tid, tmp_path):
     assert row["success"] == "1", row
     assert row["n_agents"] == "4" and row["task"] == tid
     assert int(row["tokens_prompt"]) > 0 and int(row["tokens_output"]) > 0
+    assert int(row["msg_bytes"]) > 0  # 四种交接都只带正文和句柄 ID（实验 E5）
     assert list(row)[: len(run.COLUMNS)] == run.COLUMNS
 
     roles = {a["role"]: a for a in st.agents.values()}
@@ -147,3 +148,11 @@ def test_git_env_ignores_hook_variables(tmp_path, monkeypatch):
     run.prepare(task, work)
     assert (work / ".git").is_dir(), "快照要建在工作目录自己的 .git 里"
     assert not outer.exists() and not (tmp_path / "outer-index").exists()
+
+
+def test_bytes_key_matches_agents():
+    """run.py 读字节数用的黑板键要和 Agent 写的一致。按路径加载，免得和别处的 common 模块串。"""
+    spec = importlib.util.spec_from_file_location("swe_common", SWE / "agents" / "common.py")
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    assert common.bytes_key("a-1") == run.bytes_key("a-1")

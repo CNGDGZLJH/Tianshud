@@ -69,6 +69,35 @@ def task_tag(task_id: str) -> str:
     return f"【任务：{task_id}】"
 
 
+def bytes_key(agent_id: str) -> str:
+    """黑板上放这个 Agent 发出的消息字节数的键，run.py 汇总成 msg_bytes（实验 E5，和场景二一样）。"""
+    return f"swe-bytes-{agent_id}"
+
+
+_sent_bytes = 0
+
+
+def send(me: tianshu.Agent, to: str, text: str, refs: list[str] | None = None, kind: str = "request"):
+    """发一条交接消息，并累计「Agent 之间传递的字节数」：正文加句柄 ID 的字节数（段正文不复制，不算）。
+
+    和 B0（scenarios/b0/swe.py 的 Team.deliver）的口径对齐，只计 B0 里也计的四种交接：
+    Planner → Coder 派活、Coder → Tester 补丁、Tester → Reviewer 测试结果、Reviewer → Coder 打回。
+    通过、放弃、收工这些控制消息照旧用 me.send，不计。
+    """
+    global _sent_bytes
+    _sent_bytes += len(text.encode()) + sum(len(r.encode()) for r in refs or [])
+    return me.send(to, text, refs=refs, kind=kind)
+
+
+def exit_with(me: tianshu.Agent, result: str) -> None:
+    """把累计的字节数放上黑板，再退出。"""
+    try:
+        me.board(bytes_key(me.id)).cas(0, _sent_bytes)
+    except TianshuError as e:
+        print(f"记字节数失败：{e}", file=sys.stderr)
+    me.exit(result=result)
+
+
 def team_key(planner_id: str) -> str:
     """黑板上放队伍名单的键（键里不能有 /，路由按一段匹配）。"""
     return f"swe-team-{planner_id}"
@@ -131,10 +160,10 @@ def worker(role: str, handle) -> None:
     while True:
         msg = recv_until(me)
         if msg is None:
-            me.exit(result=f"{role} 等消息超时，处理了 {handled} 条")
+            exit_with(me, f"{role} 等消息超时，处理了 {handled} 条")
             return
         if msg.kind == "notify" and msg.text.startswith(DONE):
-            me.exit(result=f"{role} 收工，处理了 {handled} 条")
+            exit_with(me, f"{role} 收工，处理了 {handled} 条")
             return
         if not team:
             team = read_team(me, planner or msg.from_)

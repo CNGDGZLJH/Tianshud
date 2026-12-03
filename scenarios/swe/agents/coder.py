@@ -3,7 +3,7 @@
 由 Planner 派生。补丁用 git diff 取出，结果在 tianshud 里存成段，只把句柄发给 Tester。负责人：安南。
 """
 
-from common import ROLE_TOOLS, task_tag, think, worker
+from common import ROLE_TOOLS, send, task_tag, think, worker
 
 
 class Coder:
@@ -16,7 +16,8 @@ class Coder:
         summary, _ = think(me, ctx, ROLE_TOOLS["coder"])
         diff = me.tool("bash", cmd="git diff")
         ctx.append_tool_result(diff)
-        me.send(
+        send(
+            me,
             team["tester"],
             f"补丁已写好，请跑测试{task_tag(team['task'])}：{summary}",
             refs=self.base_refs + [diff["handle"]],
