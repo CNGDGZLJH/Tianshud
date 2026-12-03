@@ -31,8 +31,8 @@
   - [x] 四个角色 `scenarios/swe/agents/`，经信箱派活、打回，黑板放队伍名单；SDK 补上 send、recv、publish、subscribe、board（11.29）
   - [x] 模拟服务按角色的剧本 `tools/scripts/swe_*.json`（`gen_scripts.py` 生成）；`run.py --task <id>` 输出一行 CSV（11.29）
   - [x] 用测试里的假 tianshud 把 5 个任务从头跑到尾，隐藏测试全过（`scenarios/swe/tests/test_run.py`，11.29）
-  - [ ] 在真 tianshud 上跑通：12.03 在 oe 虚拟机上联调（!25），Planner 能起来；还差王浩的 `bash` 执行器、workdir 交给工具的接口，以及 !19 里工具结果段补授权，清单见 `scenarios/swe/README.md`
-- [ ] 周末组织 M1 联调（12.03 已做一轮，记录见 !25，等上面三项）。验收：场景一 5 个任务在天枢上从头跑到尾（模拟服务加 L1 沙箱），`tsctl ps` 能看到 4 个 Agent 的状态变化
+  - [x] 在真 tianshud 上跑通：刘金河 !39 接上 M1 工作区工具（`bash` 白名单、按 ACB workdir 找仓库），12.04 在 openEuler 上 `scripts/m1-accept.sh` 五任务 PASS（`docs/notes/2026-12-04-m1-acceptance.md`）；场景二 Analyst 的 bash 和通用 bash 见 #7
+- [x] 周末组织 M1 联调（12.03 一轮见 !25；12.04 !39 五任务真机 PASS）。验收：场景一 5 个任务在天枢上从头跑到尾（模拟服务加 L1 沙箱），`tsctl ps` 能看到 4 个 Agent 的状态变化
 
 ## 三、第 2 周（11.30–12.06，M2 核心机制）
 
@@ -63,10 +63,11 @@
 - [x] 用模拟服务跑场景一：开启稳定前缀布局后，`prompt_cache_hit_tokens` 占比明显高于框架默认顺序
 - [x] 一个会产生 50 KB 测试日志的任务，视图里只有存根；Agent 调用 `ctx_read` 能读到需要的那几行
 - [x] 预算设成 8K 跑一个 40 步的任务：视图始终不超过预算，任务仍能完成
-- [ ] Agent A 拿不到 Agent B 私有段的内容（接口返回 403）（12.03 在 main 上复验 FAIL：映射时没有授权检查，子 Agent 能读父 Agent 的私有段；授权在刘金河的 !19 里，等它 rebase 合进来后重跑 `bench/accept/ch6.py`）
+- [ ] Agent A 拿不到 Agent B 私有段的内容（接口返回 403）（12.03 在 main 上复验 FAIL：映射时没有授权检查，子 Agent 能读父 Agent 的私有段；授权在刘金河的 !19 里，等它 rebase 合进来后重跑 `bench/accept/ch6.py`；issue #6）
 
 ## 五、第 4 周（12.14–12.20，M4）：实验与文档初稿
 
+- [ ] 正式实验前关掉 Qwen3 的思考模式，网关和 B0 一起改（#9，12.03 真模型复验发现）
 - [ ] 12.14–12.18 跑实验（表 9.1）
   - [ ] E2 上下文：B0 → 只开共享 → 加稳定前缀 → 加换出压缩 → 加缓存亲和；总 token、命中率、费用、成功率
   - [ ] E5 通信：框架原生传消息 对比 天枢传句柄；传输字节数、token 数
