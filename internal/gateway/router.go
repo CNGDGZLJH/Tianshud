@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -20,17 +22,47 @@ var ErrTokenBudget = errors.New("gateway: 全局 token 上限已用完")
 var ErrUnknownBackend = errors.New("gateway: 没有这个后端")
 
 // KVAdmission 是本地后端的 KV 准入（4.6 节第 3 条、6.6 节）：正在推理的请求的 token 总数
-// 不超过 KV cache 容量的 90%。第 3 周实现；为 nil 时不检查。
-// inflightTokens 是这个后端正在推理的请求的预估 token 总数，est 是队头请求的预估 token 数。
+// 不超过 KV cache 容量的 90%。为 nil 时不检查；KVLimit 是按容量算的实现。
+// inflightTokens 是这个后端正在推理的请求的预估 token 总数，est 是要放行的请求的预估 token 数。
+// 后端空闲时一律放行（不调 Admit），一个比容量还大的请求也不会永远等下去。
 type KVAdmission interface {
 	Admit(backend string, inflightTokens, est int64) bool
 }
 
-// Affinity 是缓存亲和出队（6.6 节）的扩展点，第 3 周实现，现在没有调用方：
-// 同等优先级下优先发出和刚发出去的请求前缀指纹（Request.Prefix 的前两三个段 ID）相同的请求，
-// 并发到上次服务这个指纹的后端实例上。
-type Affinity interface {
-	Pick(backend string, prefixes [][]string) int
+// KVLimit 按 KV cache 容量做准入：在推理的预估 token 加上新请求不超过 Capacity×Ratio。
+// vLLM 的容量看启动日志里的 GPU KV cache size（3090 上 Qwen3-8B-AWQ 是 48,752 token，docs/env.md）。
+type KVLimit struct {
+	Capacity int64   // KV cache 能放多少 token
+	Ratio    float64 // 占用上限，<=0 时用 0.9
+}
+
+// Admit 实现 KVAdmission。
+func (k KVLimit) Admit(_ string, inflightTokens, est int64) bool {
+	r := k.Ratio
+	if r <= 0 {
+		r = 0.9
+	}
+	return float64(inflightTokens+est) <= r*float64(k.Capacity)
+}
+
+// PrefixMessages 是前缀指纹取拼好的上下文里前几条消息（6.6 节：前两三个段）。
+// 稳定前缀布局下排在最前面的是系统提示、共享段，同一组 Agent 的请求指纹相同。
+const PrefixMessages = 3
+
+// Fingerprint 算请求的前缀指纹：前 PrefixMessages 条消息的角色和正文的 SHA-256，取前 16 个十六进制字符。
+// 按拼好的消息而不是视图里段的顺序算，因为后端缓存认的是实际发出去的前缀。没有消息时返回空串。
+func Fingerprint(msgs []Message) string {
+	if len(msgs) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, m := range msgs[:min(len(msgs), PrefixMessages)] {
+		h.Write([]byte(m.Role))
+		h.Write([]byte{0})
+		h.Write([]byte(m.Content))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // Request 是一次经网关的模型调用。
@@ -42,7 +74,7 @@ type Request struct {
 	MaxTokens int       // 回复的最大 token 数，0 表示由后端决定
 	EstTokens int64     // 令牌桶按它预扣；0 表示按 Messages 估计
 	Tools     []string  // 本轮可用的工具名，按 OpenAI 格式声明给后端
-	Prefix    []string  // 前缀段 ID 序列，留给缓存亲和（第 3 周），现在不用
+	Prefix    []string  // 视图里的段 ID（原始顺序），只做记录；亲和用的指纹按 Messages 算（Fingerprint）
 }
 
 // Result 是一次调用的结果。
@@ -53,6 +85,9 @@ type Result struct {
 	Backend  string
 	Queued   time.Duration // 在网关里排队的时间
 	Latency  time.Duration // 后端处理的时间
+	Prefix   string        // 前缀指纹
+	Warm     bool          // 放行时指纹在这个后端最近服务过的指纹里
+	Jumped   bool          // 因为缓存亲和越过了排在前面的请求
 }
 
 // Account 是累计用量，字段和 ACB.Usage 里模型调用的那几项对应。
@@ -78,6 +113,8 @@ type Gateway struct {
 	def       string
 	maxTokens int64
 	lanes     map[string]*lane
+	groups    map[string][]*lane // 同一个组的后端是同一个模型的几个实例，按指纹选实例
+	groupOf   map[string]string  // 后端名 → 组名
 	events    *obs.Hub
 
 	mu     sync.Mutex
@@ -91,17 +128,28 @@ type LaneConfig struct {
 	MaxInflight  int   // 最大并发，<=0 不限
 	TokensPerMin int64 // 每分钟 token 数，<=0 不限
 	KV           KVAdmission
+	// AffinityWindow 是缓存亲和的优先级窗口（6.6 节）：和队头优先级相差小于它的请求才能因亲和先发。
+	// 1 表示只在同优先级里亲和；<=0 关闭（E2 消融实验的「不开缓存亲和」）。
+	AffinityWindow int
+	// Group 不为空时，同组的后端当作同一模型的几个实例：请求发到最近服务过它指纹的实例，没有就发到最闲的。
+	Group string
 }
 
 // NewWithLanes 用现成的后端建网关（测试和自定义后端用）。def 是默认后端名，maxTokens<=0 不限。
 func NewWithLanes(def string, maxTokens int64, events *obs.Hub, lanes ...LaneConfig) (*Gateway, error) {
-	g := &Gateway{def: def, maxTokens: maxTokens, lanes: map[string]*lane{}, events: events, agents: map[string]*Account{}}
+	g := &Gateway{def: def, maxTokens: maxTokens, lanes: map[string]*lane{}, groups: map[string][]*lane{},
+		groupOf: map[string]string{}, events: events, agents: map[string]*Account{}}
 	for _, lc := range lanes {
 		name := lc.Backend.Name()
 		if _, dup := g.lanes[name]; dup {
 			return nil, fmt.Errorf("gateway: 后端 %s 重复", name)
 		}
-		g.lanes[name] = newLane(lc.Backend, lc.MaxInflight, lc.TokensPerMin, lc.KV)
+		l := newLane(lc.Backend, lc.MaxInflight, lc.TokensPerMin, lc.KV, lc.AffinityWindow)
+		g.lanes[name] = l
+		if lc.Group != "" {
+			g.groups[lc.Group] = append(g.groups[lc.Group], l)
+			g.groupOf[name] = lc.Group
+		}
 	}
 	if _, ok := g.lanes[def]; !ok {
 		return nil, fmt.Errorf("%w：默认后端 %q", ErrUnknownBackend, def)
@@ -126,7 +174,12 @@ func New(cfg config.GatewayConfig, events *obs.Hub) (*Gateway, error) {
 				be.(*OpenAIBackend).APIKey = key
 			}
 		}
-		lanes = append(lanes, LaneConfig{Backend: be, MaxInflight: b.MaxInflight, TokensPerMin: b.TokensPerMin})
+		lc := LaneConfig{Backend: be, MaxInflight: b.MaxInflight, TokensPerMin: b.TokensPerMin,
+			AffinityWindow: b.AffinityWindow, Group: b.Group}
+		if b.KVCapacityTokens > 0 {
+			lc.KV = KVLimit{Capacity: b.KVCapacityTokens, Ratio: b.KVRatio}
+		}
+		lanes = append(lanes, lc)
 	}
 	return NewWithLanes(cfg.Default, cfg.MaxTokens, events, lanes...)
 }
@@ -152,6 +205,9 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w：%q", ErrUnknownBackend, name)
 	}
+	fp := Fingerprint(req.Messages)
+	l = g.route(l, fp)
+	name = l.backend.Name()
 	if err := g.checkBudget(); err != nil {
 		return nil, err
 	}
@@ -160,7 +216,7 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 		est = estimateMessages(req.Messages) + int64(req.MaxTokens)
 	}
 	start := time.Now()
-	release, err := l.acquire(ctx, req.Priority, est)
+	release, info, err := l.acquire(ctx, req.Priority, est, fp)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: 在后端 %s 排队时取消: %w", name, err)
 	}
@@ -175,13 +231,14 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 	latency := time.Since(sent)
 	if err != nil {
 		release(est)
-		g.publish(req.Agent, name, Usage{}, queued, latency, err)
+		g.publish(req.Agent, name, Usage{}, queued, latency, fp, info, err)
 		return nil, fmt.Errorf("gateway: 调用后端 %s: %w", name, err)
 	}
 	release(resp.Usage.PromptTokens + resp.Usage.CompletionTokens)
 	g.charge(req.Agent, resp.Usage)
-	g.publish(req.Agent, name, resp.Usage, queued, latency, nil)
-	out := &Result{Text: resp.Text(), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency}
+	g.publish(req.Agent, name, resp.Usage, queued, latency, fp, info, nil)
+	out := &Result{Text: resp.Text(), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency,
+		Prefix: fp, Warm: info.Warm, Jumped: info.Jumped}
 	if len(resp.Choices) > 0 {
 		out.ToolCall = nativeToolCall(resp.Choices[0].Message)
 	}
@@ -189,6 +246,36 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 		out.ToolCall = ParseToolCall(out.Text)
 	}
 	return out, nil
+}
+
+// route 在实例组里选后端（6.6 节）：最近服务过这个指纹的实例优先（越近越好），
+// 都没服务过就选排队加推理最少的；同样闲时保持原来的后端。不在组里的后端原样返回。
+func (g *Gateway) route(l *lane, fp string) *lane {
+	group := g.groups[g.groupOf[l.backend.Name()]]
+	if len(group) < 2 {
+		return l
+	}
+	best, bestWarm, bestLoad := l, l.warmth(fp), l.load()
+	for _, c := range group {
+		w, ld := c.warmth(fp), c.load()
+		switch {
+		case w >= 0 && (bestWarm < 0 || w < bestWarm):
+		case w == bestWarm && ld < bestLoad:
+		default:
+			continue
+		}
+		best, bestWarm, bestLoad = c, w, ld
+	}
+	return best
+}
+
+// Stats 返回每个后端的出队统计（放行数、指纹热的次数、亲和插队次数）。
+func (g *Gateway) Stats() map[string]LaneStats {
+	out := make(map[string]LaneStats, len(g.lanes))
+	for name, l := range g.lanes {
+		out[name] = l.statsSnapshot()
+	}
+	return out
 }
 
 func (g *Gateway) checkBudget() error {
@@ -217,7 +304,7 @@ func (g *Gateway) charge(agent string, u Usage) {
 }
 
 // publish 发 llm.call 事件（obs.go 约定的字段 prompt_tokens、cached_tokens、latency_ms，另加几项便于排查）。
-func (g *Gateway) publish(agent, backend string, u Usage, queued, latency time.Duration, err error) {
+func (g *Gateway) publish(agent, backend string, u Usage, queued, latency time.Duration, fp string, info grant, err error) {
 	if g.events == nil {
 		return
 	}
@@ -228,6 +315,9 @@ func (g *Gateway) publish(agent, backend string, u Usage, queued, latency time.D
 		"output_tokens": u.CompletionTokens,
 		"latency_ms":    latency.Milliseconds(),
 		"queue_ms":      queued.Milliseconds(),
+		"prefix":        fp,
+		"warm":          info.Warm,
+		"jumped":        info.Jumped,
 	}
 	if err != nil {
 		data["error"] = err.Error()

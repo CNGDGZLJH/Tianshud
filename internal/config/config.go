@@ -47,6 +47,11 @@ type Backend struct {
 	APIKeyEnv    string `yaml:"api_key_env"`    // 例如 DEEPSEEK_API_KEY
 	MaxInflight  int    `yaml:"max_inflight"`   // 最大并发
 	TokensPerMin int64  `yaml:"tokens_per_min"` // 每分钟 token 数
+	// 缓存亲和与 KV 准入（6.6 节、4.6 节第 3 条），由模型网关使用
+	AffinityWindow   int     `yaml:"affinity_window"`    // 亲和的优先级窗口，1 只在同优先级里亲和，0 关闭
+	Group            string  `yaml:"group"`              // 同组的后端是同一模型的几个实例，按前缀指纹选实例
+	KVCapacityTokens int64   `yaml:"kv_capacity_tokens"` // KV cache 容量（token），0 不做 KV 准入
+	KVRatio          float64 `yaml:"kv_ratio"`           // KV 占用上限，默认 0.9
 }
 
 // Load 读配置文件并填默认值。
