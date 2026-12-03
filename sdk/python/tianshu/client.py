@@ -255,9 +255,16 @@ class Agent:
         """自己的上下文视图。"""
         return Context(self)
 
-    def llm(self, ctx: Context, tools: list[str] | None = None) -> Reply:
-        """模型调用（POST /v1/agents/{id}/llm）：经模型网关排队，按上下文视图拼 prompt，不直连 API。"""
-        r = self.client.request("POST", f"/v1/agents/{self.id}/llm", {"tools": tools or []})
+    def llm(self, ctx: Context, tools: list[str] | None = None, messages: list[dict] | None = None) -> Reply:
+        """模型调用（POST /v1/agents/{id}/llm）：经模型网关排队，按上下文视图拼 prompt，不直连 API。
+
+        messages 是这次新增的消息（[{"role", "content"}]），tianshud 先把它们存成历史段追加进视图再拼 prompt，
+        和先 ctx.append 再调用等价，只是少几次往返。框架适配器（adapters/）用它。
+        """
+        body: dict[str, Any] = {"tools": tools or []}
+        if messages:
+            body["messages"] = messages
+        r = self.client.request("POST", f"/v1/agents/{self.id}/llm", body)
         tc = r.get("tool_call")
         return Reply(
             text=r.get("text", ""),
