@@ -62,6 +62,15 @@ func Load(path string) (*Capability, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("policy: %s 是空文件", path)
 		}
+		var te *yaml.TypeError
+		if errors.As(err, &te) {
+			// yaml.v3 的原文会把整个 Go 结构体类型打出来，换成一句人话
+			msgs := make([]string, len(te.Errors))
+			for i, m := range te.Errors {
+				msgs[i] = unknownField.ReplaceAllString(m, "未知字段 $1（多半是拼错了）")
+			}
+			return nil, fmt.Errorf("policy: 解析 %s: %s", path, strings.Join(msgs, "；"))
+		}
 		return nil, fmt.Errorf("policy: 解析 %s: %w", path, err)
 	}
 	if err := c.validate(); err != nil {
@@ -71,9 +80,10 @@ func Load(path string) (*Capability, error) {
 }
 
 var (
-	namePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	memPattern  = regexp.MustCompile(`^[0-9]+([KMGT]i?B?)?$`)
-	hostPattern = regexp.MustCompile(`^[A-Za-z0-9.*-]+(:[0-9]+)?$`)
+	namePattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	memPattern   = regexp.MustCompile(`^[0-9]+([KMGT]i?B?)?$`)
+	unknownField = regexp.MustCompile(`field (\S+) not found in type .*`)
+	hostPattern  = regexp.MustCompile(`^[A-Za-z0-9.*-]+(:[0-9]+)?$`)
 )
 
 // validate 检查能力表内部是否一致。只查表本身，不查工具是否已在守护进程注册：
