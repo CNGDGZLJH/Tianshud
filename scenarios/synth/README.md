@@ -63,7 +63,7 @@ Agent 数 N 分成若干层，第 k 层的宽度正比于 fanout^k（每层至�
 
 `run.py` 按层把节点提交成任务，任务程序是 `agent.py`（`POST /v1/tasks` 的 `program` 字段，真 tianshud 要求 root 对端），先后由调度器决定。依赖失败的任务永远起不来，记为「受阻」；超时（默认关键路径估计的 10 倍，至少 60 秒）就把还活着的 Agent kill 掉。
 
-CSV 末尾多的几列：`n_agents`、`n_done`、`n_failed`、`n_blocked`、`faults`（注入了几个故障）、`layers`、`fanout`、`shared_ratio`、`workload`（负载的指纹，核对两次运行是不是同一份负载）。`success` 是全部节点都 DONE 才算 1；E4 要看成功率时用 `n_done / n_agents`。`p95_latency_ms` 还空着：每次调用的延迟要从网关或 `/v1/events` 取，和场景一一样还没接。
+CSV 末尾多的几列：`n_agents`、`n_done`、`n_failed`、`n_blocked`、`faults`（注入了几个故障）、`layers`、`fanout`、`shared_ratio`、`workload`（负载的指纹，核对两次运行是不是同一份负载）、`n_timeout`（超时时还没结束、依赖却都已完成的节点，比如挂住的；它们的下游算受阻）。`success` 是全部节点都 DONE 才算 1；E4 要看成功率时用 `n_done / n_agents`。`p95_latency_ms` 还空着：每次调用的延迟要从网关或 `/v1/events` 取，和场景一一样还没接。
 
 tianshud 没接通的时候，可以用场景一测试里的假 tianshud 演示（它认任务依赖，但没有准入、优先级和 cgroup，依赖满足就立刻启动）：
 
