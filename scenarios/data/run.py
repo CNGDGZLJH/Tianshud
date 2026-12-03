@@ -105,7 +105,7 @@ def run(args) -> dict:
     workroot = Path(args.workroot)
     workroot.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f"{task['id']}-", dir=workroot))
-    work = tmp / "work"
+    work = tmp / "repo"  # M1 受限执行器认 <m1_workroot>/<任务>/repo 这种工作目录（issue #7）
     try:
         prepare(task, work)
         run_id = f"data-{task['id']}-{tmp.name.rsplit('-', 1)[-1]}"
