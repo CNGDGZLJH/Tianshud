@@ -1,0 +1,10 @@
+# policies/reporter.yaml：场景二 Reporter 的能力表（规划书 9.1.2 节，格式照代码 8.1）。
+# 安南按场景需要起草，负责人王浩审定。这个角色只调模型、收发消息，不用任何工具。
+role: reporter
+sandbox:
+  default: 1
+tools:
+  allow: []
+fs:
+  never: ["~/.ssh", "~/.aws", "**/.env", "**/.git"]
+audit: full

@@ -1,0 +1,17 @@
+# policies/analyst.yaml：场景二 Analyst 的能力表（规划书 9.1.2 节，格式照代码 8.1）。
+# 安南按场景需要起草，负责人王浩审定。Analyst 用 bash 跑只用标准库的 Python 读数据算数。
+role: analyst
+sandbox:
+  default: 1
+  by_tool: {bash: 3}      # 和 tester 一样：执行任意命令进 microVM，执行前打快照
+resources:
+  mem_max: 1GiB
+  pids_max: 64
+tools:
+  allow: [read_file, bash]
+  snapshot_before: [bash]
+fs:
+  ro: [/work/repo]        # 任务的工作目录（数据文件和数据说明），只读
+  rw: [/tmp]
+  never: ["~/.ssh", "~/.aws", "**/.env", "**/.git"]
+audit: full
