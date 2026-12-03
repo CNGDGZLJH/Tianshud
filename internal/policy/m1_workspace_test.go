@@ -16,6 +16,10 @@ func TestM1RoleWorkspace(t *testing.T) {
 		t.Skip("需要 bwrap")
 	}
 	root := t.TempDir()
+	// 工作区根必须为私有目录，与开发机调用者的 umask 无关。
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "case", "repo")
 	pkg := filepath.Join(dir, "humanize")
 	if err := os.MkdirAll(pkg, 0700); err != nil {
