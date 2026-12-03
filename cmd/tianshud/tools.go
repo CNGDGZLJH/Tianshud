@@ -84,6 +84,10 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead}}},
 		Results: ctxmgr.NewManager(), Audit: obs.NewToolAudit(audit, events),
 	}
+	if cfg.TaintApproval {
+		// 守护进程随后会把 Results 换成共用的上下文管理器，这里调用时再取。
+		service.Executor.Tainted = func(agent string) bool { return service.ViewTainted(agent) }
+	}
 	if cfg.M1WorkRoot != "" {
 		service.Executor.Tools["bash"] = policy.BuildM1Command
 		service.Executor.Runners = []sandbox.Runner{&sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: func(id string) (string, error) {

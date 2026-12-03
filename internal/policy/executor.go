@@ -13,6 +13,8 @@ var (
 	ErrToolDenied      = errors.New("policy: 无权执行工具")
 	ErrToolUnavailable = errors.New("policy: 工具执行条件未就绪")
 	ErrToolArgs        = errors.New("policy: 工具参数无效")
+	// ErrApprovalRequired 表示视图里有不可信内容，这个工具要人工审批（8.4 节）；审批入口未做，先拒绝。
+	ErrApprovalRequired = errors.New("policy: 上下文里有不可信内容，此工具需要人工审批")
 )
 
 // ToolBuilder 由服务端按工具名注册，负责校验不可信参数并构造命令。
@@ -23,6 +25,8 @@ type Executor struct {
 	Policies *Directory
 	Tools    map[string]ToolBuilder
 	Runners  []sandbox.Runner
+	// Tainted 报告 Agent 当前视图里有没有不可信段；为 nil 时不做污点检查（taint_approval 关闭）。
+	Tainted func(agent string) bool
 }
 
 // RunTool 执行已验证身份的 Agent 的工具请求。role 必须来自服务端的身份记录。
@@ -33,6 +37,9 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 	c := e.Policies.roles[role]
 	if d := c.CheckTool(agent, role, tool, args); !d.Allow || d.Ask {
 		return sandbox.Result{}, fmt.Errorf("%w: %s", ErrToolDenied, d.Reason)
+	}
+	if e.Tainted != nil && slices.Contains(c.Taint.ApproveIfTainted, tool) && e.Tainted(agent) {
+		return sandbox.Result{}, fmt.Errorf("%w: %s", ErrApprovalRequired, tool)
 	}
 	level, ok := c.Sandbox.ByTool[tool]
 	if !ok {

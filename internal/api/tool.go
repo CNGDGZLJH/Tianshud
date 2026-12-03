@@ -92,6 +92,8 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := t.Executor.RunTool(r.Context(), id, a.Role, req.Name, req.Args)
 	switch {
+	case errors.Is(err, policy.ErrApprovalRequired):
+		t.replyError(w, id, a.Role, req.Name, 403, "approval_required", "上下文里有不可信内容，此工具需要人工审批（审批入口未开放，已拒绝）")
 	case errors.Is(err, policy.ErrToolDenied):
 		t.replyError(w, id, a.Role, req.Name, 403, "denied", err.Error())
 	case errors.Is(err, sandbox.ErrInputNotAssigned):
@@ -152,4 +154,14 @@ func (t *ToolService) record(w http.ResponseWriter, agent, role, tool, outcome, 
 		return false
 	}
 	return true
+}
+
+// ViewTainted 报告 Agent 当前视图里有没有不可信段（工具输出、外部内容；换出的存根沿用原段的标记）。
+func (t *ToolService) ViewTainted(agent string) bool {
+	for _, id := range t.Results.ViewOf(agent).Refs {
+		if seg, ok := t.Results.Get(id); ok && seg.Taint {
+			return true
+		}
+	}
+	return false
 }

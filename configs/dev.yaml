@@ -4,6 +4,9 @@
 socket: /run/tianshu/tianshud.sock
 data_dir: run/data
 policies_dir: policies
+# 污点审批（8.4 节，P2 简化版）：打开后视图里有不可信段时，能力表 taint.approve_if_tainted 里的工具一律拒绝。
+# 工具输出都算不可信，打开后 coder 读过文件就不能再 bash，只用于攻防演示，默认关。
+taint_approval: false
 enforcer: noop            # noop、cgroup、sched_ext（内核路线定下来以后改）
 
 context:                  # 上下文管理器（第 6 章）
