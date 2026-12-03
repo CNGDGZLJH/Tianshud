@@ -170,3 +170,35 @@ Firecracker 状态变更会等到响应或单次请求的 30 秒超时，执行�
 服务端从 `Result.SnapshotDir` 取得已完成快照的目录。工具执行或恢复运行报错时也要检查
 该字段。它仅供宿主恢复及回收使用，序列化结果时会省略。每次快照都会保存完整内存，
 部署方需为目录分配磁盘预算，并在回滚窗口结束后回收对应快照。实机验收使用只读外部磁盘。
+
+## L3 快照池与通用命令执行（12.03，安南代王浩推进）
+
+规划书 5.3 节、5.5 节第 5 到 8 步。
+
+- **根盘**：`make rootfs`（`scripts/make-rootfs.sh`）在 openEuler 上用宿主的 dnf 源把 bash、coreutils、python3、pytest、git 装进临时目录，放入静态编译的 `tsagent` 作 `/sbin/tsagent`，打成只读 ext4（约 490 MB，下载约 50 MB）。内核参数 `init=/sbin/tsagent`：tsagent 作 PID 1 时挂 `/proc`、`/sys`、`/dev`，`/work` 和 `/tmp` 是 tmpfs。guest 没有网卡。
+- **tsagent 协议**：问候帧之后一个请求。除原来的 `read_file` 外新增 `exec`（argv、工作目录、环境、标准输入、超时；新进程组，超时杀整组，两路输出各截到 1 MiB）、`put`、`get`（只限 `/work`、`/tmp` 下的规范路径，不跟符号链接）、`ping`，正文 JSON（`guest/protocol/tool.go`）。宿主侧 `sandbox.GuestExec`、`GuestPut`、`GuestGet`、`GuestPing`。
+- **L3 执行器** `sandbox.GuestExecRunner`：每个 Agent 一台 VM，命令在 VM 里执行；能力表 `snapshot_before` 里的工具执行前给同一台 VM 打完整快照，快照目录交给调用方。
+- **快照池** `sandbox.VMPool`：冷启动一台 VM，tsagent 就绪后打金快照；每台 VM 用新的 Firecracker 进程从金快照恢复，各有自己的目录、API 套接字和 vsock（`vsock_override`，不需要 jailer）；后台补池到 `Size`；`Acquire` 池空时现场从快照恢复，不冷启动；`Rollback` 换回任意快照，套接字路径不变；`Release` 销毁。根盘只读、所有 VM 共用，写入都在 guest 内存里，VM 快照就是完整检查点。
+
+实机验收（openEuler 24.03 LTS SP3 虚拟机，内核 6.6.0-132.0.0.111.oe2403sp3，嵌套 KVM，root）：
+
+```bash
+make rootfs                                      # 或 sudo scripts/make-rootfs.sh /root/.local/share/tianshu/rootfs.ext4
+a=/root/.local/share/tianshu
+export TIANSHU_TEST_FIRECRACKER=$a/firecracker-v1.18.0/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64
+export TIANSHU_TEST_KERNEL=$a/firecracker-v1.18.0/vmlinux-6.1.155 TIANSHU_TEST_ROOTFS=$a/rootfs.ext4
+TIANSHU_BENCH_OUT=/tmp/E3-L3.csv go test -count=1 -v ./internal/sandbox -run ^TestVMPool
+```
+
+| 项 | 结果 |
+|---|---|
+| L3 冷启动（起 Firecracker 到 tsagent 应答，5 次中位） | 881.4 ms，Firecracker RSS 60.8 MB |
+| L3 快照恢复（5 次中位） | 25.6 ms，RSS 18.9 MB（内存按需从快照文件换入） |
+| 连续 20 次 `Acquire`（池 4 台） | 池命中 12、池空现场恢复 8、**冷启动 0**；命中约 0 ms，现场恢复 21–33 ms |
+| microVM 里 `python3 -m pytest` | 通过（233 ms） |
+| 经 `policy.Executor`：`bash` 执行前快照 → `rm -rf --no-preserve-root /` → `Rollback` | `/work` 被清空；回滚 60.3 ms，文件回来，pytest 照常通过 |
+
+这台机器的 openEuler 虚拟机是嵌套虚拟化，冷启动比物理机慢；第 9 章的正式数字要在实验室物理机上再测。
+Firecracker v1.18.0 和 CI 内核的 SHA-256 与上文资产表一致；oe 连不上 s3.amazonaws.com，内核是在 3090 上下载后拷进去的。
+
+还没做：tianshud 还没装配快照池（`tsctl spawn --sandbox 3`、按 Agent 分配 VM 并登记到 `GuestExecRunner`，要和刘金河的派生流程对接）；回滚后的 ACB 与上下文视图版本（定义 5.1 的另两部分）还没串起来；执行前快照每次写完整内存文件（256 MiB），回滚窗口结束后要回收；差量快照是 P2。

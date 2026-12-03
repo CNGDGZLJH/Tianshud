@@ -59,7 +59,7 @@ func serve(version string) error {
 				_, sendErr = f.Write(hello.Bytes())
 			}
 			if sendErr == nil {
-				sendErr = serveReadFile(f, f, "/work/repo")
+				sendErr = serveCall(f, "/work/repo")
 			}
 		}
 		if err := errors.Join(sendErr, f.Close()); err != nil {
