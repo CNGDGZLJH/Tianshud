@@ -1,0 +1,21 @@
+exp,config,seed,run,start_latency_ms,mem_mb,n,status,source
+E3,L0-host,1,0,0.2,1.39,20,ok,bench/e3.py
+E3,L0-host,2,0,0.22,1.37,20,ok,bench/e3.py
+E3,L0-host,3,0,0.21,1.39,20,ok,bench/e3.py
+E3,L0-host,4,0,0.22,1.41,20,ok,bench/e3.py
+E3,L0-host,5,0,0.27,1.39,20,ok,bench/e3.py
+E3,L1,1,0,1.7,4.53,20,ok,bench/e3.py
+E3,L1,2,0,1.69,4.47,20,ok,bench/e3.py
+E3,L1,3,0,1.69,4.52,20,ok,bench/e3.py
+E3,L1,4,0,1.7,4.7,20,ok,bench/e3.py
+E3,L1,5,0,1.69,4.54,20,ok,bench/e3.py
+E3,L3-restore,1,0,26.0,18.6,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-restore,2,0,24.3,18.9,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-restore,3,0,23.6,19.2,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-restore,4,0,25.0,19.3,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-restore,5,0,29.4,19.3,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-cold,1,0,906.9,60.8,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-cold,2,0,909.0,60.8,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-cold,3,0,875.9,60.8,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-cold,4,0,874.3,60.8,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
+E3,L3-cold,5,0,844.8,60.8,5,ok,go test ./internal/sandbox -run ^TestVMPool（!54）
