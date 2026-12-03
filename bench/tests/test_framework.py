@@ -229,6 +229,10 @@ def test_stats_helpers(monkeypatch):
 
 def test_machine_info_commit_from_env(monkeypatch):
     """不在 git 仓库里时，git_commit 取 TIANSHU_GIT_COMMIT（12.03 预跑时 rsync 到虚拟机，meta.json 里提交号是空的）。"""
+    import os
+
+    for k in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(k)  # 在 pre-push 钩子里跑时带着 GIT_DIR，不清掉就照样取到提交号
     monkeypatch.setattr(run, "REPO", Path("/"))
     monkeypatch.setenv("TIANSHU_GIT_COMMIT", "abc1234")
     info = run.machine_info()
