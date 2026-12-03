@@ -1,0 +1,11 @@
+--- a/humanize/time.py
++++ b/humanize/time.py
+@@ -289,7 +289,7 @@
+     return value
+ 
+ 
+-def naturalday(value: dt.date | dt.datetime, format: str = "%b %d") -> str:
++def naturalday(value: dt.date | dt.datetime, format: str = "%d %b") -> str:
+     """Return a natural day.
+ 
+     For date values that are tomorrow, today or yesterday compared to

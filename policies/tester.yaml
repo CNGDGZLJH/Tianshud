@@ -1,0 +1,11 @@
+role: tester
+sandbox:
+  default: 1
+  by_tool: {bash: 3}
+tools:
+  allow: [read_file, bash]
+  snapshot_before: [bash]
+fs:
+  ro: [/work/repo]
+  never: ["~/.ssh", "~/.aws", "**/.env", "**/.git"]
+audit: full

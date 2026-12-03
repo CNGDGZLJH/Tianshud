@@ -29,4 +29,4 @@ def test_collect(tmp_path):
     out = tmp_path / "all.csv"
     assert collect.collect(tmp_path, out) == 1
     header = out.read_text().splitlines()[0].split(",")
-    assert header[: len(collect.COLUMNS)] == collect.COLUMNS and header[-1] == "extra"
+    assert header[: len(collect.COLUMNS)] == collect.COLUMNS and header[-2:] == ["extra", "result_dir"]

@@ -1,0 +1,8 @@
+{
+  "id": "humanize-006",
+  "repo": "humanize",
+  "issue": "humanize.apnumber 遇到不是数字的字符串会直接抛 ValueError，比如 apnumber('foo')。文档说这种值会原样返回成字符串，我们在模板里批量用它，一条脏数据就让整页渲染失败。apnumber(None) 倒是正常返回 'None'。",
+  "bug_type": "异常处理",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

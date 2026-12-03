@@ -3,8 +3,30 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestScenarioRolePolicies(t *testing.T) {
+	dir, err := LoadDir("../../policies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for role, tools := range map[string][]string{
+		"planner":  {"list_dir", "grep", "read_file"},
+		"reviewer": {"read_file"},
+		"tester":   {"read_file", "bash"},
+	} {
+		c := dir.roles[role]
+		if c == nil || !slices.Equal(c.Tools.Allow, tools) || c.Sandbox.Default != 1 ||
+			!dir.CanRead(role, "src/demo.py") || dir.CanRead(role, ".git/config") || dir.CanRead(role, "src/.env") {
+			t.Fatalf("角色 %s 的场景权限不符合约定", role)
+		}
+		if role == "tester" && (c.Sandbox.ByTool["bash"] != 3 || !slices.Contains(c.Tools.SnapshotBefore, "bash")) {
+			t.Fatal("Tester 的通用命令需要 L3 执行前快照")
+		}
+	}
+}
 
 func TestLoadDir(t *testing.T) {
 	dir := t.TempDir()

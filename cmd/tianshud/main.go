@@ -25,6 +25,7 @@ import (
 	"tianshu/internal/bus"
 	"tianshu/internal/cgroup"
 	"tianshu/internal/config"
+	"tianshu/internal/ctxmgr"
 	"tianshu/internal/gateway"
 	"tianshu/internal/lifecycle"
 	"tianshu/internal/lifecycle/supervisor"
@@ -141,13 +142,24 @@ func run(cfgPath string, inputs []string) error {
 		return err
 	}
 	defer closeTools()
+	// 上下文段和视图落盘在数据目录的 ctx/ 下（6.9 节第 1、2 步），没人引用的段过了宽限期后台回收。
+	ctxm, err := ctxmgr.Open(filepath.Join(cfg.DataDir, "ctx"))
+	if err != nil {
+		return fmt.Errorf("打开上下文存储: %w", err)
+	}
+	defer func() { _ = ctxm.Close() }()
+	ctxm.StartGC(time.Minute, ctxmgr.DefaultGrace)
+	if err := applyContextConfig(ctxm, cfg.Context); err != nil {
+		return err
+	}
+	toolService.Results = ctxm
 	srv.Tools = toolService
 	// 模型网关（4.6 节）：与工具结果共用同一个上下文管理器，结果段才能映射进视图。
 	gw, err := gateway.New(cfg.Gateway, srv.Events)
 	if err != nil {
 		return fmt.Errorf("模型网关: %w", err)
 	}
-	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results}
+	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results, SummaryBackend: cfg.Context.SummaryBackend}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

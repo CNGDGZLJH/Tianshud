@@ -1,0 +1,8 @@
+--- a/humanize/lists.py
++++ b/humanize/lists.py
+@@ -33,4 +33,4 @@
+     elif len(items) == 2:
+         return f"{str(items[0])} and {str(items[1])}"
+     else:
+-        return ", ".join(str(item) for item in items[:-1]) + f" and {str(items[-1])}"
++        return ", ".join(str(item) for item in items[:-2]) + f" and {str(items[-1])}"

@@ -1,0 +1,8 @@
+{
+  "id": "inflection-001",
+  "repo": "inflection",
+  "issue": "inflection.parameterize('Donald E. Knuth') 得到 'donald_e_knuth'。我们拿它生成网址里的 slug，文档里的例子和以前的结果都是连字符 'donald-e-knuth'。显式传 separator 是对的。",
+  "bug_type": "默认参数",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

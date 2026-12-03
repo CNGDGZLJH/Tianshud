@@ -226,8 +226,36 @@ class Context:
         self.map([res["handle"]])
 
     def map(self, refs: list[str]) -> None:
-        """把别人发来的段句柄映射进自己的视图（POST /v1/agents/{id}/ctx）。"""
+        """把别人发来的段句柄映射进自己的视图（POST /v1/agents/{id}/ctx）。
+
+        system、shared、task 段在视图里已经有了就不重复映射；历史和工具结果照样追加。
+        """
         self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "map", "refs": refs})
+
+    def unmap(self, refs: list[str]) -> None:
+        """把段从自己的视图里去掉（op=unmap）；段没人引用以后由 tianshud 回收。"""
+        self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "unmap", "refs": refs})
+
+    def set_budget(self, budget: int) -> dict:
+        """设视图的 token 预算（0 表示不限），超了 tianshud 马上按算法 6.1 压缩；返回压缩后的版本、预算和 token 数。"""
+        return self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "budget", "budget": budget})
+
+    def compress(self) -> dict:
+        """视图超预算时按算法 6.1 压缩（换出、丢弃思考，配置允许时再摘要，最后重置）；没超什么也不做。"""
+        return self.agent.client.request("POST", f"/v1/agents/{self.agent.id}/ctx", {"op": "compress"})
+
+    def view(self) -> dict:
+        """查看自己的视图（GET /v1/agents/{id}/ctx）：版本、预算、token 数，段按拼 prompt 的顺序带引用计数。"""
+        return self.agent.client.request("GET", f"/v1/agents/{self.agent.id}/ctx")
+
+    def read(self, seg_id: str, start: int = 1, end: int = 0) -> str:
+        """换入（6.5 节）：调内置工具 ctx_read 读段的第 start 到 end 行（end 为 0 读到尾，一次最多约 1500 token）。
+
+        读到的结果映射进视图，返回文本。seg_id 一般是存根里写的完整段 ID。
+        """
+        res = self.agent.tool("ctx_read", id=seg_id, start=start, end=end)
+        self.map([res["handle"]])
+        return self.agent.client.request("GET", f"/v1/ctx/segments/{res['handle']}")["content"]
 
 
 class Agent:
@@ -255,9 +283,16 @@ class Agent:
         """自己的上下文视图。"""
         return Context(self)
 
-    def llm(self, ctx: Context, tools: list[str] | None = None) -> Reply:
-        """模型调用（POST /v1/agents/{id}/llm）：经模型网关排队，按上下文视图拼 prompt，不直连 API。"""
-        r = self.client.request("POST", f"/v1/agents/{self.id}/llm", {"tools": tools or []})
+    def llm(self, ctx: Context, tools: list[str] | None = None, messages: list[dict] | None = None) -> Reply:
+        """模型调用（POST /v1/agents/{id}/llm）：经模型网关排队，按上下文视图拼 prompt，不直连 API。
+
+        messages 是这次新增的消息（[{"role", "content"}]），tianshud 先把它们存成历史段追加进视图再拼 prompt，
+        和先 ctx.append 再调用等价，只是少几次往返。框架适配器（adapters/）用它。
+        """
+        body: dict[str, Any] = {"tools": tools or []}
+        if messages:
+            body["messages"] = messages
+        r = self.client.request("POST", f"/v1/agents/{self.id}/llm", body)
         tc = r.get("tool_call")
         return Reply(
             text=r.get("text", ""),

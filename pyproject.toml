@@ -15,7 +15,7 @@ where = ["sdk/python"]
 include = ["tianshu*"]
 
 [tool.pytest.ini_options]
-testpaths = ["sdk/python/tests", "tools/tests", "bench/tests", "scenarios/swe/tests", "scenarios/data/tests", "scenarios/b0/tests"]
+testpaths = ["sdk/python/tests", "tools/tests", "bench/tests", "scenarios/swe/tests", "scenarios/data/tests", "scenarios/b0/tests", "scenarios/synth/tests", "adapters/langgraph/tests", "adapters/autogen/tests"]
 pythonpath = ["sdk/python"]
 
 [tool.ruff]
@@ -27,4 +27,6 @@ extend-exclude = ["bench/results", "scenarios/swe/repos"]  # repos/ 是第三方
 select = ["E", "F", "W", "I", "B", "N", "UP"]
 
 [tool.ruff.lint.isort]
+# 仓库根下的空目录 run/（开发 socket）会让 ruff 把 import run 当成本项目模块，排序随环境变；bench 的这几个模块固定按第三方算
 known-first-party = ["tianshu"]
+known-third-party = ["run", "collect"]

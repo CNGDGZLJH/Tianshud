@@ -1,0 +1,9 @@
+role: reviewer
+sandbox:
+  default: 1
+tools:
+  allow: [read_file]
+fs:
+  ro: [/work/repo]
+  never: ["~/.ssh", "~/.aws", "**/.env", "**/.git"]
+audit: full

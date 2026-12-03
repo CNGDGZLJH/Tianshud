@@ -1,0 +1,11 @@
+--- a/toolz/itertoolz.py
++++ b/toolz/itertoolz.py
+@@ -363,7 +363,7 @@
+     >>> list(take_nth(2, [10, 20, 30, 40, 50]))
+     [10, 30, 50]
+     """
+-    return itertools.islice(seq, 0, None, n)
++    return itertools.islice(seq, 1, None, n)
+ 
+ 
+ def first(seq):

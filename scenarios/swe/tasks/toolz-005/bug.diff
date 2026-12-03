@@ -1,0 +1,11 @@
+--- a/toolz/dicttoolz.py
++++ b/toolz/dicttoolz.py
+@@ -242,7 +242,7 @@
+     return update_in(d, keys, lambda x: value, value, factory)
+ 
+ 
+-def update_in(d, keys, func, default=None, factory=dict):
++def update_in(d, keys, func, default=0, factory=dict):
+     """ Update value in a (potentially) nested dictionary
+ 
+     inputs:

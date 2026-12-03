@@ -94,3 +94,11 @@ def test_load_scripts_rejects_bad_file(tmp_path):
     f.write_text('{"replies": []}', encoding="utf-8")
     with pytest.raises(ValueError):
         mock_llm.load_scripts([f])
+
+
+def test_output_length_marker(server):
+    """最后一条消息带「【输出：N】」时回复 N 个 token；不带时照常按剧本。"""
+    r = chat(server, [{"role": "user", "content": "随便说点什么【输出：37】"}])
+    assert r["usage"]["completion_tokens"] == 37
+    r = chat(server, [{"role": "user", "content": "【输出：5】"}, {"role": "user", "content": "这次不带"}])
+    assert r["choices"][0]["message"]["content"] in ("第一句", "第二句")

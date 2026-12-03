@@ -1,0 +1,8 @@
+{
+  "id": "toolz-007",
+  "repo": "toolz",
+  "issue": "toolz.topk 的 key 传下标时报错：topk(1, [(1, 'a'), (3, 'b')], key=0) 抛 TypeError: 'int' object is not callable，文档说 key 也可以是下标。key 传 len 这种函数的结果也不对了。不传 key 是好的。",
+  "bug_type": "类型转换",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

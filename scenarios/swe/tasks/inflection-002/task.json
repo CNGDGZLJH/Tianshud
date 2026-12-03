@@ -1,0 +1,8 @@
+{
+  "id": "inflection-002",
+  "repo": "inflection",
+  "issue": "inflection.underscore 遇到数字后面紧跟大写字母时不加下划线：underscore('Area51Controller') 得到 'area51controller'，应当是 'area51_controller'。纯字母的 underscore('DeviceType') 是对的。",
+  "bug_type": "其他",
+  "hidden_test": "hidden_test.py",
+  "timeout_s": 600
+}

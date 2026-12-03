@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from common import DONE, ROLE_PROMPTS, ROLE_TOOLS, recv_until, task_tag, team_key, think
+from common import DONE, GIVE_UP, ROLE_PROMPTS, ROLE_TOOLS, exit_with, recv_until, send, task_tag, team_key, think
 
 import tianshu
 
@@ -41,13 +41,15 @@ def main() -> None:
     me.board(team_key(me.id)).cas(0, team)  # 队伍名单放黑板，大家按角色找人
 
     # 3. 派活，等 Reviewer 的结论
-    me.send(team["coder"], f"请按计划修复这个 issue{task_tag(tid)}", refs=[issue_seg, plan_seg])
+    send(me, team["coder"], f"请按计划修复这个 issue{task_tag(tid)}", refs=[issue_seg, plan_seg])
     verdict = "超时"
     while True:
         msg = recv_until(me)
         if msg is None:
             break
-        if msg.from_ == team["reviewer"] and msg.text.startswith(("通过", "放弃")):
+        # 通过只认 Reviewer；放弃谁都可以报（Reviewer 打回太多次，或者某个角色出错）
+        passed = msg.from_ == team["reviewer"] and msg.text.startswith("通过")
+        if passed or (msg.from_ in team.values() and msg.text.startswith(GIVE_UP)):
             verdict = msg.text[:2]
             break
 
@@ -56,7 +58,7 @@ def main() -> None:
         me.send(kid.id, f"{DONE}{task_tag(tid)}", kind="notify")
     for kid in kids.values():
         kid.wait(timeout_s=WAIT_S)
-    me.exit(result=f"{verdict}{task_tag(tid)}")
+    exit_with(me, f"{verdict}{task_tag(tid)}")
 
 
 if __name__ == "__main__":
