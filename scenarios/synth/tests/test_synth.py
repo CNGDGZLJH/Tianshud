@@ -140,3 +140,13 @@ def test_crash_blocks_descendants(daemon, tmp_path):
     # 每个节点都带崩溃故障：第 0 层全部失败，后面的层全部受阻
     roots = gen.stats(gen.generate(SMOKE, 5))["widths"][0]
     assert (int(row["n_failed"]), int(row["n_blocked"]), row["n_done"]) == (roots, SMOKE.n_agents - roots, "0")
+
+
+def test_fault_fires_only_on_first_runs(tmp_path):
+    """重启后沿用工作目录：默认只有第一次运行注入，fault_repeat=0 时每次都注入。"""
+    assert agent.fault_due("n1", {}, tmp_path)
+    assert not agent.fault_due("n1", {}, tmp_path)
+    assert agent.fault_due("n2", {"fault_repeat": 2}, tmp_path)
+    assert agent.fault_due("n2", {"fault_repeat": 2}, tmp_path)
+    assert not agent.fault_due("n2", {"fault_repeat": 2}, tmp_path)
+    assert all(agent.fault_due("n3", {"fault_repeat": 0}, tmp_path) for _ in range(5))
