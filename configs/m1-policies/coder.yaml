@@ -1,0 +1,9 @@
+role: coder
+sandbox:
+  default: 1
+tools:
+  allow: [read_file, bash]
+fs:
+  ro: [/work/repo]
+  never: ["**/.git", "**/.env", "~/.ssh", "~/.aws"]
+audit: full
