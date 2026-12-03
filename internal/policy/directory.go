@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // Directory 保存按角色索引的能力表，加载后只读。
@@ -26,6 +28,9 @@ func LoadDir(dir string) (*Directory, error) {
 		if err != nil {
 			return nil, err
 		}
+		if want := strings.TrimSuffix(entry.Name(), ".yaml"); c.Role != want {
+			return nil, fmt.Errorf("policy: %s 声明的角色是 %q，文件名应为 %s.yaml", entry.Name(), c.Role, c.Role)
+		}
 		if roles[c.Role] != nil {
 			return nil, fmt.Errorf("policy: %s 重复声明角色 %q", entry.Name(), c.Role)
 		}
@@ -36,4 +41,14 @@ func LoadDir(dir string) (*Directory, error) {
 
 func (d *Directory) CheckTool(agent, role, tool string, args map[string]any) Decision {
 	return d.roles[role].CheckTool(agent, role, tool, args)
+}
+
+// Roles 按字母序返回已加载的角色，供启动日志和 tsctl policy check 显示。
+func (d *Directory) Roles() []string {
+	roles := make([]string, 0, len(d.roles))
+	for r := range d.roles {
+		roles = append(roles, r)
+	}
+	sort.Strings(roles)
+	return roles
 }

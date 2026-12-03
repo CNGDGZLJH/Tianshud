@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	if err != nil {
 		return nil, nil, fmt.Errorf("加载工具策略: %w", err)
 	}
+	slog.Info("能力表全部校验通过", "dir", dir, "roles", policies.Roles())
 	var files []*os.File
 	closeAll := func() {
 		for _, f := range files {

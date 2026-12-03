@@ -36,8 +36,8 @@ func TestLoadDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("coder.yaml", "role: coder\ntools: {allow: [read_file]}")
-	write("tester.yaml", "role: tester\ntools: {allow: [run_tests]}")
+	write("coder.yaml", "role: coder\nsandbox: {default: 1}\ntools: {allow: [read_file]}")
+	write("tester.yaml", "role: tester\nsandbox: {default: 1}\ntools: {allow: [run_tests]}")
 	checker, err := LoadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,10 @@ func TestLoadDir(t *testing.T) {
 			t.Errorf("%s/%s: %+v", tc.role, tc.tool, d)
 		}
 	}
-	for _, invalid := range []string{"role: coder", "[", "tools: {}"} {
+	if got := checker.Roles(); !slices.Equal(got, []string{"coder", "tester"}) {
+		t.Errorf("Roles() = %v", got)
+	}
+	for _, invalid := range []string{"role: coder\nsandbox: {default: 1}", "role: extra", "[", "tools: {}", ""} {
 		write("extra.yaml", invalid)
 		if checker, err := LoadDir(dir); err == nil || checker != nil {
 			t.Errorf("应拒绝整批加载：%q", invalid)
