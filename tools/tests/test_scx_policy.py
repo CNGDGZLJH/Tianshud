@@ -187,6 +187,56 @@ def test_switch_selftest_mounts_candidate_and_restores_baseline(tmp_path, monkey
     assert active is None
 
 
+@pytest.mark.parametrize("improves", [True, False])
+def test_pipeline_cli_promotes_only_after_performance_gate(tmp_path, monkeypatch, capsys, improves):
+    baseline = {
+        "seed": 1,
+        "workload": "same",
+        "enforcer": "sched_ext",
+        "success": 1,
+        "oom": 0,
+        "restarts": 0,
+        "n_timeout": 0,
+        "makespan_s": 5,
+        "p95_latency_ms": 100,
+    }
+    candidate = dict(baseline, makespan_s=4 if improves else 5, p95_latency_ms=90)
+    promoted = []
+    monkeypatch.setattr(
+        sys, "argv", ["scx_policy.py", "pipeline", "--requirement", "降低延迟", "--attempts", "1", "--promote"]
+    )
+    monkeypatch.setattr(scx_policy.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(scx_policy, "check_model_listener", lambda _port: None)
+    monkeypatch.setattr(scx_policy.tempfile, "mkdtemp", lambda **_kwargs: str(tmp_path))
+    monkeypatch.setattr(scx_policy.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(scx_policy, "generate", lambda *_args: dict(scx_policy.BASELINE, bg_every=4))
+    monkeypatch.setattr(scx_policy, "build_policy", lambda _policy, target: target.mkdir())
+    monkeypatch.setattr(
+        scx_policy,
+        "measure",
+        lambda _policy, _seed, loader: baseline if loader.parent.name == "baseline" else candidate,
+    )
+
+    def promote(baseline_loader, candidate_loader):
+        report = json.loads((tmp_path / "result.json").read_text())
+        assert report["recommended"] is True
+        promoted.append((baseline_loader, candidate_loader))
+
+    monkeypatch.setattr(scx_policy, "promote", promote)
+    if improves:
+        scx_policy.main()
+        assert json.loads(capsys.readouterr().out)["recommended"] is True
+        assert promoted == [(tmp_path / "baseline/scx_tianshu", tmp_path / "attempt-1/scx_tianshu")]
+    else:
+        with pytest.raises(SystemExit) as error:
+            scx_policy.main()
+        assert error.value.code == 1
+        assert not promoted
+        assert not (tmp_path / "result.json").exists()
+        report = json.loads((tmp_path / "attempt-1/comparison.json").read_text())
+        assert report["recommended"] is False
+
+
 def test_generated_source_keeps_the_fixed_policy_interface():
     template = (scx_policy.ROOT / "bpf/sched_tianshu.bpf.c").read_text()
     candidate = dict(scx_policy.BASELINE, slice_crit_ms=20, slice_norm_ms=10, bg_every=4)
