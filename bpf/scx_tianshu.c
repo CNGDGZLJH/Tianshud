@@ -88,8 +88,9 @@ int main(int argc, char **argv)
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
-	__u64 slice_crit = 5ULL * 1000000ULL, slice_norm = 20ULL * 1000000ULL;
-	__u32 bg_every = 8;
+	__u64 slice_crit = 0, slice_norm = 0;
+	__u32 bg_every = 0;
+	int bg_override = 0;
 	struct sched_tianshu_bpf *skel = NULL;
 	struct bpf_link *link = NULL;
 	struct sigaction sa = { .sa_handler = on_signal };
@@ -113,6 +114,7 @@ int main(int argc, char **argv)
 				fprintf(stderr, "--bg-every 收到 %s\n", optarg);
 				return 2;
 			}
+			bg_override = 1;
 			break;
 		default:
 			usage(argv[0]);
@@ -134,9 +136,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	skel->rodata->slice_crit_ns = slice_crit;
-	skel->rodata->slice_norm_ns = slice_norm;
-	skel->rodata->bg_every = bg_every;
+	if (slice_crit)
+		skel->rodata->slice_crit_ns = slice_crit;
+	if (slice_norm)
+		skel->rodata->slice_norm_ns = slice_norm;
+	if (bg_override)
+		skel->rodata->bg_every = bg_every;
+	slice_crit = skel->rodata->slice_crit_ns;
+	slice_norm = skel->rodata->slice_norm_ns;
+	bg_every = skel->rodata->bg_every;
 
 	/* 上一次没退干净会留下同名 map，先摘掉，免得 pin 报 EEXIST。 */
 	unlink(MAP_PIN);

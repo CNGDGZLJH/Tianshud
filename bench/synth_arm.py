@@ -6,17 +6,22 @@ import argparse
 import csv
 import fcntl
 import json
+import math
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from scx_policy import decode_policy, loader_args  # noqa: E402
 
 SCX = Path("/sys/kernel/sched_ext")
 
@@ -82,6 +87,28 @@ def sample_run(proc, daemon, verify, timeout_s):
     return round(cpu_pct, 3), round(max(peak, rss), 3)
 
 
+def agent_p95(db_path, expected):
+    """从首次启动到正常退出，按 Agent 计算最近秩 P95。"""
+    with ExitStack() as stack:
+        db = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+        stack.callback(db.close)
+        rows = db.execute(
+            "SELECT agent_id, reason, at FROM transitions "
+            "WHERE (to_s = 'READY' AND reason = 'spawn') "
+            "OR (to_s = 'EXITED' AND reason = 'done') ORDER BY seq"
+        )
+        started, durations = {}, {}
+        for agent_id, reason, stamp in rows:
+            instant = datetime.fromisoformat(stamp)
+            if reason == "spawn":
+                started.setdefault(agent_id, instant)
+            elif agent_id in started:
+                durations[agent_id] = (instant - started[agent_id]).total_seconds() * 1000
+    if len(durations) != expected or not durations:
+        raise ValueError("正常退出的 Agent 延迟样本数量与完成任务数不符")
+    return round(sorted(durations.values())[math.ceil(0.95 * expected) - 1], 3)
+
+
 def run(args):
     if os.geteuid() != 0:
         raise RuntimeError("场景三实验需要 root 创建测试 cgroup")
@@ -117,7 +144,8 @@ def run(args):
         if state() != "disabled":
             raise RuntimeError("已有 sched_ext 策略在运行")
         if args.enforcer == "sched_ext":
-            loader = launch("scx", ["bin/scx_tianshu"])
+            params = loader_args(args.scx_params) if args.scx_params is not None else []
+            loader = launch("scx", [str(args.scx_loader or "bin/scx_tianshu"), *params])
             try:
                 wait_for(loader, scx_ready, "scx_tianshu")
             except RuntimeError as err:
@@ -198,12 +226,14 @@ def run(args):
             enforcer=actual,
             run_log=str(work),
         )
+        if (args.scx_params is not None or args.scx_loader is not None) and int(row["success"]) == 1:
+            row["p95_latency_ms"] = agent_p95(work / "data" / "tianshu.db", int(row["n_done"]))
         return row
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--preset", required=True, choices=("e1", "e8"))
+    parser.add_argument("--preset", required=True, choices=("e1", "e8", "smoke"))
     parser.add_argument("--order", required=True, choices=("fifo", "critical_path"))
     parser.add_argument("--admission", required=True, choices=("off", "on"))
     parser.add_argument("--enforcer", required=True, choices=("noop", "cgroup", "sched_ext"))
@@ -211,7 +241,11 @@ def parse_args(argv=None):
     parser.add_argument("--n-agents", required=True, type=int)
     parser.add_argument("--seed", required=True, type=int)
     parser.add_argument("--timeout", type=int, default=300, help="场景三任务完成期限（秒）")
+    parser.add_argument("--scx-params", type=decode_policy, help="三队列参数 JSON")
+    parser.add_argument("--scx-loader", type=lambda path: Path(path).resolve(strict=True), help="本地构建的加载器")
     args = parser.parse_args(argv)
+    if (args.scx_params is not None or args.scx_loader is not None) and args.enforcer != "sched_ext":
+        parser.error("自定义加载器或参数需要 --enforcer sched_ext")
     if args.timeout <= 0:
         parser.error("--timeout 必须大于 0")
     return args
