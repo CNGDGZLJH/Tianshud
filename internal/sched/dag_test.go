@@ -36,6 +36,31 @@ func newFigSched(cap Resources) (*Sched, map[string]*Task) {
 	return s, index
 }
 
+func TestFIFOUsesSubmissionOrderInsteadOfRank(t *testing.T) {
+	for _, fifo := range []bool{false, true} {
+		s := New(Resources{CPU: 1}, nil)
+		if fifo {
+			s.UseFIFO()
+		}
+		earliest := time.Unix(1, 0)
+		for _, task := range []*Task{
+			{ID: "first", Est: 1, Demand: Resources{CPU: 1}, Enqueued: earliest},
+			{ID: "longer", Est: 10, Demand: Resources{CPU: 1}, Enqueued: earliest.Add(time.Millisecond)},
+		} {
+			if err := s.Submit(task); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := "longer"
+		if fifo {
+			want = "first"
+		}
+		if got := s.Admit(); len(got) != 1 || got[0] != want {
+			t.Fatalf("FIFO=%v: 启动 %v，期望 %s", fifo, got, want)
+		}
+	}
+}
+
 // TestRankFig42 校验式 4.1 的 rank 与规划文档给出的数值一致。
 func TestRankFig42(t *testing.T) {
 	s, _ := newFigSched(Resources{CPU: 2, Mem: 1e12})

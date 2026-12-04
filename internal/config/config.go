@@ -15,13 +15,22 @@ const DefaultSocket = "/run/tianshu/tianshud.sock"
 
 // Config 是 tianshud 的全部配置。
 type Config struct {
-	M1WorkRoot  string        `yaml:"m1_workroot"`
-	Socket      string        `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
-	DataDir     string        `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
-	PoliciesDir string        `yaml:"policies_dir"` // 能力表目录
-	Enforcer    string        `yaml:"enforcer"`     // noop、cgroup、sched_ext
-	Gateway     GatewayConfig `yaml:"gateway"`
-	Context     ContextConfig `yaml:"context"`
+	M1WorkRoot  string            `yaml:"m1_workroot"`
+	Socket      string            `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
+	DataDir     string            `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
+	PoliciesDir string            `yaml:"policies_dir"` // 能力表目录
+	Enforcer    string            `yaml:"enforcer"`     // noop、cgroup、sched_ext
+	Gateway     GatewayConfig     `yaml:"gateway"`
+	Context     ContextConfig     `yaml:"context"`
+	Experiment  *ExperimentConfig `yaml:"experiment"`
+}
+
+// ExperimentConfig 隔离场景三的 cgroup 并配置调度消融。
+type ExperimentConfig struct {
+	Cgroup    string `yaml:"cgroup"`
+	Order     string `yaml:"order"`
+	Admission bool   `yaml:"admission"`
+	MemoryMiB int64  `yaml:"memory_mib"`
 }
 
 // ContextConfig 是上下文管理器的配置（第 6 章，安南维护）。做 E2 消融实验时逐项打开。

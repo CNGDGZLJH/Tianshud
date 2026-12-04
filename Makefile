@@ -10,7 +10,7 @@ MOCK_PORT ?= 8900
 SOCK    ?= /run/tianshu/tianshud.sock
 WEB_PORT ?= 8088
 
-.PHONY: help setup build bpf test gotest pytest itest check fmt fmt-check vet lint run mock web bench plots rootfs clean
+.PHONY: help setup build bpf scx test gotest pytest itest check fmt fmt-check vet lint run mock web bench plots rootfs clean
 
 help:  ## 列出全部目标
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -26,6 +26,16 @@ bpf:  ## 生成 eBPF 的 Go 绑定（bpf/ 下还没有程序时跳过）
 		command -v clang >/dev/null || { echo "需要 clang 才能编 eBPF"; exit 1; }; \
 		$(GO) generate ./internal/...; \
 	fi
+
+scx:  ## 编 sched_ext 策略：bpf/sched_tianshu.bpf.o、骨架和 bin/scx_tianshu
+	@command -v clang >/dev/null || { echo "需要 clang 才能编 eBPF"; exit 1; }
+	@set -e; BPFTOOL=$$(command -v bpftool || echo /usr/sbin/bpftool); \
+	  test -f bpf/vmlinux.h || $$BPFTOOL btf dump file /sys/kernel/btf/vmlinux format c > bpf/vmlinux.h; \
+	  clang -target bpf -g -O2 -D__TARGET_ARCH_x86 -I bpf -c bpf/sched_tianshu.bpf.c -o bpf/sched_tianshu.bpf.o; \
+	  $$BPFTOOL gen skeleton bpf/sched_tianshu.bpf.o > bpf/sched_tianshu.skel.h; \
+	  mkdir -p $(BIN); \
+	  $(CC) -O2 -Wall -I bpf -o $(BIN)/scx_tianshu bpf/scx_tianshu.c -lbpf -lelf -lz
+	@echo "编好 $(BIN)/scx_tianshu；加载：sudo $(BIN)/scx_tianshu"
 
 test: gotest pytest  ## 不需要 root 的单元测试
 

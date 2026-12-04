@@ -90,6 +90,14 @@ type Sched struct {
 	// nil 表示不设门（默认放行），不影响第 1 周行为。
 	save      func(*Task) error
 	admitGate func() bool
+	fifo      bool
+}
+
+// UseFIFO 让实验按入队顺序选择已就绪任务，仍保留依赖和容量约束。
+func (s *Sched) UseFIFO() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fifo = true
 }
 
 // New 创建调度器。cap 是准入容量 C；onStart 可为 nil（纯测试）。
@@ -294,9 +302,11 @@ func (s *Sched) Admit() []string {
 		}
 	}
 	sort.Slice(ready, func(i, j int) bool {
-		pi, pj := s.priorityLocked(ready[i].ID), s.priorityLocked(ready[j].ID)
-		if pi != pj {
-			return pi > pj
+		if !s.fifo {
+			pi, pj := s.priorityLocked(ready[i].ID), s.priorityLocked(ready[j].ID)
+			if pi != pj {
+				return pi > pj
+			}
 		}
 		if !ready[i].Enqueued.Equal(ready[j].Enqueued) {
 			return ready[i].Enqueued.Before(ready[j].Enqueued)

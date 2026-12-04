@@ -4,7 +4,7 @@
 socket: /run/tianshu/tianshud.sock
 data_dir: run/data
 policies_dir: policies
-enforcer: noop            # noop、cgroup、sched_ext（内核路线定下来以后改）
+enforcer: sched_ext          # noop、cgroup、sched_ext
 
 context:                  # 上下文管理器（第 6 章）
   budget: 0               # 每个 Agent 视图的 token 预算，0 表示不限；超了按算法 6.1 压缩

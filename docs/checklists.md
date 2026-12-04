@@ -7,13 +7,14 @@
 - [ ] 三个人的 openEuler 开发环境都装好，体检报告在 `docs/env.md`
 - [ ] cgroup v2 可用，`cpu`、`memory`、`pids` 控制器都在
 - [ ] BTF 可用（`/sys/kernel/btf/vmlinux` 存在）
-- [ ] 内核路线已定，写进 `docs/decisions.md`；路线一或二时 `scx_simple` 能跑
+- [x] 内核路线已定，见[决策记录](decisions.md)。本机采用路线二，兼容退路为路线三。
+- [ ] 路线一或二时 `scx_simple` 能跑。本机已有编译产物，`scx_simple` 的加载验收待补录。
 - [ ] BPF LSM、Landlock 已启用，或者已经确定退路
 - [x] `/dev/kvm` 可用，Firecracker 入门教程跑通（11.23 在本机 openEuler WSL2 用只读测试盘验证冷启动和 guest 串口，见[环境记录](env.md)）
 - [ ] 实验室物理机已经落实，配置记录在案
 - [x] 3090 上的 vLLM 能从开发机访问，前缀缓存已打开（11.29 验证，见[环境记录](env.md#3090-上的-vllm)）
 - [x] 仓库、`AGENTS.md`、模拟模型服务就绪（CI 待注册 Runner）
-- [ ] 接口已冻结
+- [ ] 接口已冻结。表 2.1 和 ACB 已补记[冻结基线](decisions.md)，三方签核待确认。
 
 ## B.2 功能冻结（M3，12.13）
 
