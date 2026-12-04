@@ -76,6 +76,12 @@ func run(cfgPath string, inputs []string) error {
 	defer func() { _ = st.Close() }()
 
 	cgm := &cgroup.Manager{Root: "/sys/fs/cgroup/tianshu"}
+	if exp := cfg.Experiment; exp != nil {
+		if err := validateExperiment(exp); err != nil {
+			return err
+		}
+		cgm.Root = filepath.Join("/sys/fs/cgroup", exp.Cgroup)
+	}
 	if err := cgm.Ensure(); err != nil {
 		return fmt.Errorf("cgroup ensure: %w", err)
 	}
@@ -87,33 +93,63 @@ func run(cfgPath string, inputs []string) error {
 	_ = supervisor.New(lc, st, 3, time.Minute) // 钩子已接管 lc.OnFailed
 
 	capR := sched.Resources{CPU: float64(runtime.NumCPU()), Mem: 1e15, LLM: 1e9, KV: 1e9, VM: 1e9}
+	if exp := cfg.Experiment; exp != nil && exp.MemoryMiB > 0 {
+		limit := exp.MemoryMiB << 20
+		if err := os.WriteFile(filepath.Join(cgm.Root, "memory.max"), []byte(fmt.Sprint(limit)), 0o644); err != nil {
+			return fmt.Errorf("设置实验 cgroup 内存上限: %w", err)
+		}
+		if exp.Admission {
+			capR.Mem = float64(limit)
+		}
+	}
 	// sc 与 onStart 互相引用：先声明再赋值。
 	var sc *sched.Sched
+	var weight func(*sched.Task) int
+	if cfg.Experiment != nil && cfg.Enforcer == "sched_ext" {
+		weight = experimentWeight
+	}
 	onStart := taskStarter(lc, func(id, agent string) { sc.SetAgent(id, agent) },
 		func(id string, d time.Duration) { _ = sc.Complete(id, d, 0) },
-		func(id string) { _ = sc.Fail(id) })
+		func(id string) { _ = sc.Fail(id) }, weight)
 	sc = sched.New(capR, onStart)
+	if cfg.Experiment != nil && cfg.Experiment.Order == "fifo" {
+		sc.UseFIFO()
+	}
 	tasks, err := st.LoadTasks()
 	if err != nil {
 		return fmt.Errorf("恢复任务表: %w", err)
 	}
 	sc.Restore(tasks, st.PutTask)
 
-	// Enforcer：把调度类别落到内核（4.7）。sched_ext 路线第 3 周才有 ScxEnforcer，
-	// 这里先按 cgroup 权重落地；noop 用于无 root 的开发。
+	// Enforcer：把调度类别落到内核（4.7）。sched_ext 需要先 `make scx` 并
+	// `sudo bin/scx_tianshu` 把策略挂上；没挂上就回退到 cgroup 权重，保证
+	// tianshud 在没加载策略的机器上也能跑。noop 用于无 root 的开发。
 	var enf sched.Enforcer
 	switch cfg.Enforcer {
 	case "cgroup":
 		enf = sched.NewCgroupEnforcer()
 	case "sched_ext":
-		slog.Warn("sched_ext Enforcer 第 3 周实现，暂回退 cgroup 权重")
-		enf = sched.NewCgroupEnforcer()
+		scx := sched.NewScxEnforcer()
+		if !scx.Ready() {
+			slog.Warn("sched_ext 策略没加载（先 sudo bin/scx_tianshu），暂回退 cgroup 权重")
+			enf = sched.NewCgroupEnforcer()
+		} else {
+			// 清掉遗留的分类，再由 syncClasses 为当前存活的 Agent 重填。
+			if err := scx.Clear(); err != nil {
+				slog.Warn("sched_ext: 清空 cg_class 失败，回退 cgroup 权重", "err", err)
+				enf = sched.NewCgroupEnforcer()
+			} else {
+				enf = scx
+			}
+		}
 	default:
 		enf = sched.NoopEnforcer{}
 	}
 	// PSI 反馈门：内存压力超阈值时暂停准入（4.5）。
 	gate := sched.NewPressureGate()
-	sc.SetAdmitGate(gate.AdmitAllowed)
+	if cfg.Experiment == nil || cfg.Experiment.Admission {
+		sc.SetAdmitGate(gate.AdmitAllowed)
+	}
 	fb := feedback{
 		list: lc.List, suspend: lc.Suspend, resume: lc.Resume,
 		enforcer: enf, gate: gate,
@@ -173,8 +209,13 @@ func run(cfgPath string, inputs []string) error {
 	defer func() { _ = l.Close() }()
 	// 通信总线（第 7 章）：消息先落 SQLite 再投递，重启恢复未投递；
 	// recv 阻塞/唤醒经回调改 ACB 状态（THINKING→WAITING→READY）。
-	if enf.Name() == "cgroup" {
+	switch enf.Name() {
+	case "cgroup":
 		fb.restoreWeight = cgm.SetCPUWeight
+	case "sched_ext":
+		fb.restoreWeight = func(id string, weight int) error {
+			return enf.SetClass(filepath.Join(cgm.Root, id), classForWeight(weight))
+		}
 	}
 
 	mb, err := bus.NewMemBus(
@@ -223,7 +264,10 @@ func run(cfgPath string, inputs []string) error {
 		tk := time.NewTicker(time.Second)
 		for range tk.C {
 			lc.RefreshAll()
-			fb.step()
+			fb.syncClasses()
+			if cfg.Experiment == nil || cfg.Experiment.Admission {
+				fb.step()
+			}
 			for _, id := range sc.Admit() {
 				slog.Info("sched: task admitted", "task", id)
 			}
@@ -231,7 +275,7 @@ func run(cfgPath string, inputs []string) error {
 	}()
 
 	slog.Info("tianshud 已启动", "version", version.Version, "socket", cfg.Socket,
-		"enforcer", cfg.Enforcer, "cap_cpu", capR.CPU, "cgroup", cgm.Root)
+		"enforcer", enf.Name(), "enforcer_requested", cfg.Enforcer, "cap_cpu", capR.CPU, "cgroup", cgm.Root)
 	if err := api.Serve(l, srv.Handler()); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -240,13 +284,17 @@ func run(cfgPath string, inputs []string) error {
 
 // taskStarter 将真实程序放进任务对应的 Agent。旧请求省略 program 时继续按 est 模拟。
 func taskStarter(lc *lifecycle.Manager, bind func(string, string),
-	complete func(id string, d time.Duration), fail func(id string)) sched.OnStart {
+	complete func(id string, d time.Duration), fail func(id string), weights ...func(*sched.Task) int) sched.OnStart {
 	return func(t *sched.Task) {
 		argv := t.Program
 		if len(argv) == 0 {
 			argv = []string{"sleep", fmt.Sprintf("%g", t.Est)}
 		}
-		a, err := lc.Spawn(lifecycle.SpawnRequest{Role: t.Role, Policy: "default", Quota: acb.Quota{MemMax: int64(t.Demand.Mem)}, TaskID: t.ID, Workdir: t.Workdir, Cmd: argv})
+		quota := acb.Quota{MemMax: int64(t.Demand.Mem)}
+		if len(weights) > 0 && weights[0] != nil {
+			quota.CPUWeight = weights[0](t)
+		}
+		a, err := lc.Spawn(lifecycle.SpawnRequest{Role: t.Role, Policy: "default", Quota: quota, TaskID: t.ID, Workdir: t.Workdir, Cmd: argv})
 		if err != nil {
 			fail(t.ID)
 			slog.Warn("sched: spawn for task failed", "task", t.ID, "err", err)

@@ -3,6 +3,10 @@
 
 # 编译产物与运行时文件
 /bin/
+# eBPF 中间产物（make scx 生成，可重现）
+bpf/vmlinux.h
+bpf/*.bpf.o
+bpf/*.skel.h
 /run/
 *.test
 *.out

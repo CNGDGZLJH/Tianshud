@@ -110,8 +110,18 @@
 - **记录**：`llm.call` 事件多了 `prefix`（指纹）、`warm`（指纹在最近服务过的里面）、`jumped`（因亲和插队）三项；`Gateway.Stats()` 给每个后端的放行数、热的次数、插队次数，E2 的「加缓存亲和」一档用它们解释命中率的变化。
 - 原来留的空接口 `gateway.Affinity` 没有调用方，删掉，换成上面的实现。
 
+## 2026-12-03 内核路线（规划书 2.3 节）
+
+- **比赛环境采用路线二。** 保留 openEuler 26.09 用户态，使用基于 openEuler 源码自行构建的 `6.18.48-schedx2` 内核。原发行版内核未启用 `CONFIG_SCHED_CLASS_EXT`。真机已核对 `/sys/kernel/sched_ext/state` 为 `enabled`，`/sys/kernel/sched_ext/root/ops` 为 `tianshu`，并观察到 Agent 的三种类别写入 `cg_class`。负责人为刘金河。[第 3 周验证记录](notes/2026-12-04-第3周scx.md)
+- **兼容退路为路线三。** 在没有可用天枢 sched_ext 策略的机器上，配置 `enforcer: cgroup`，以 `cpu.weight` 执行类别权重，保留用户态 DAG、准入和 PSI 反馈。选择 `sched_ext` 后若启动时检测不到可用策略，守护进程回退到 cgroup 权重。实验记录实际使用的执行器，只有真实启用天枢策略的运行才纳入 E1 的 sched_ext 组。
+
+## 2026-12-03 接口冻结基线（规划书表 2.1、代码 3.1）
+
+- 冻结范围为表 2.1 的 HTTP 方法与路径、已发布的请求与响应约定，以及 ACB 的字段、JSON 名称和既有语义。基线见 [路由声明](../internal/api/types.go)、[接口说明](api.md) 和 [ACB](../internal/acb/acb.go)。兼容扩展须可缺省，修改既有约定前由三位负责人共同确认。
+- 当前兼容扩展包括 ACB 的 `workdir`、`cmdline`，以及任务请求的 `program`、`workdir`、`est`、`timeout_s`。`READY → FAILED` 用于启动后崩溃，`READY → WAITING` 用于阻塞收信，状态变更经生命周期模块校验。此处补记当前基线，三方签核待确认。
+
 ## 待定
 
-- [ ] 内核路线（一、二、三）：刘金河，11 月 20 日前定（规划书 2.3 节）
+- [ ] 接口冻结基线三方签核
 - [ ] SQLite 驱动：刘金河
 - [x] 场景一的任务格式：安南，2026-11-18 定稿，见 `scenarios/swe/README.md`

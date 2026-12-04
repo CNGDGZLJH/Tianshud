@@ -1,10 +1,16 @@
-# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+# 规划书表 9.1。使用相同的调度设置，逐档改变 Agent 数。
 id: E8
 title: 扩展性
 owner: 刘金河
 scenario: synth
 hypothesis: "N 从 10 到 200 时吞吐随之增长，tianshud 自身开销可控"
 metrics: [throughput, cpu_pct, rss_mb]
-runner: null
-grid: {}
+runner:
+  cmd: [python3, bench/synth_arm.py, --preset, "{preset}", --order, critical_path, --admission, "on", --enforcer, cgroup, --memory-mib, "0", --n-agents, "{n_agents}", --seed, "{seed}"]
+  timeout_s: 420
+grid:
+  n10: {preset: e8, n_agents: 10}
+  n50: {preset: e8, n_agents: 50}
+  n100: {preset: e8, n_agents: 100}
+  n200: {preset: e8, n_agents: 200}
 seeds: [1, 2, 3, 4, 5]

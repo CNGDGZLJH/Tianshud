@@ -1,10 +1,28 @@
-# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+# 规划书表 9.1。四档共用场景三负载和内存硬上限。
 id: E1
 title: 调度
 owner: 刘金河
 scenario: synth
 hypothesis: "关键路径加准入加 sched_ext 能缩短总完成时间并减少 OOM"
 metrics: [makespan_s, oom]
-runner: null
-grid: {}
+runner:
+  cmd: [python3, bench/synth_arm.py, --preset, "{preset}", --order, "{order}", --admission, "{admission}", --enforcer, "{enforcer}", --memory-mib, "{memory_mib}", --n-agents, "{n_agents}", --seed, "{seed}", --timeout, "600"]
+  timeout_s: 720
+grid:
+  fifo: &fifo {preset: e1, order: fifo, admission: "off", enforcer: noop, n_agents: 10, memory_mib: 512}
+  fifo-n10-m2048: {<<: *fifo, memory_mib: 2048}
+  fifo-n50-m512: {<<: *fifo, n_agents: 50}
+  fifo-n50-m2048: {<<: *fifo, n_agents: 50, memory_mib: 2048}
+  critical: &critical {<<: *fifo, order: critical_path}
+  critical-n10-m2048: {<<: *critical, memory_mib: 2048}
+  critical-n50-m512: {<<: *critical, n_agents: 50}
+  critical-n50-m2048: {<<: *critical, n_agents: 50, memory_mib: 2048}
+  admission: &admission {<<: *critical, admission: "on"}
+  admission-n10-m2048: {<<: *admission, memory_mib: 2048}
+  admission-n50-m512: {<<: *admission, n_agents: 50}
+  admission-n50-m2048: {<<: *admission, n_agents: 50, memory_mib: 2048}
+  scx: &scx {<<: *admission, enforcer: sched_ext}
+  scx-n10-m2048: {<<: *scx, memory_mib: 2048}
+  scx-n50-m512: {<<: *scx, n_agents: 50}
+  scx-n50-m2048: {<<: *scx, n_agents: 50, memory_mib: 2048}
 seeds: [1, 2, 3, 4, 5]

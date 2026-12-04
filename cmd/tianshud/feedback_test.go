@@ -131,3 +131,117 @@ func TestWakeRestoresQuotaWeight(t *testing.T) {
 		t.Fatalf("权重=%d", got)
 	}
 }
+
+// forgetEnforcer 记录 SetClass/Forget 调用顺序。
+type forgetEnforcer struct {
+	set    []string
+	forgot []string
+}
+
+func (f *forgetEnforcer) SetClass(path string, _ sched.Class) error {
+	f.set = append(f.set, path)
+	return nil
+}
+func (f *forgetEnforcer) Forget(path string) error {
+	f.forgot = append(f.forgot, path)
+	return nil
+}
+func (f *forgetEnforcer) Name() string { return "forget" }
+
+// forgetIDEnforcer 模拟 sched_ext 实现：目录删了也能按 inode 删。
+type forgetIDEnforcer struct {
+	forgetEnforcer
+	ids []uint64
+}
+
+func (f *forgetIDEnforcer) ForgetID(id uint64) error {
+	f.ids = append(f.ids, id)
+	return nil
+}
+
+func TestClassForWeight(t *testing.T) {
+	cases := []struct {
+		w    int
+		want sched.Class
+	}{
+		{800, sched.Critical},
+		{500, sched.Critical},
+		{100, sched.Normal},
+		{51, sched.Normal},
+		{50, sched.Background},
+		{10, sched.Background},
+		{0, sched.Normal}, // 没配额按普通，避免误进后台被饿
+	}
+	for _, tc := range cases {
+		if got := classForWeight(tc.w); got != tc.want {
+			t.Fatalf("classForWeight(%d) = %d, want %d", tc.w, got, tc.want)
+		}
+	}
+}
+
+func TestSyncClassesAssignsOnceAndForgets(t *testing.T) {
+	enf := &forgetEnforcer{}
+	agents := []*acb.ACB{
+		{ID: "a-1", State: acb.Ready, CgroupPath: "/cg/a-1", Quota: acb.Quota{CPUWeight: 800}},
+		{ID: "a-2", State: acb.Thinking, CgroupPath: "/cg/a-2", Quota: acb.Quota{CPUWeight: 100}},
+		{ID: "a-3", State: acb.Waiting, CgroupPath: "/cg/a-3", Quota: acb.Quota{CPUWeight: 10}},
+	}
+	f := &feedback{list: func() []*acb.ACB { return agents }, enforcer: enf}
+	f.syncClasses()
+	if len(enf.set) != 3 {
+		t.Fatalf("首次应为三个 Agent 各写一次，实际 %v", enf.set)
+	}
+
+	// 第二轮不应重复写（PSI 降级后不能被改回去）。
+	f.syncClasses()
+	if len(enf.set) != 3 {
+		t.Fatalf("第二轮不该重复写，实际 %v", enf.set)
+	}
+
+	// a-2 退出后应摘掉表项。
+	agents[1].State = acb.Exited
+	f.syncClasses()
+	if len(enf.forgot) != 1 || enf.forgot[0] != "/cg/a-2" {
+		t.Fatalf("应摘掉 /cg/a-2，实际 %v", enf.forgot)
+	}
+	if _, ok := f.classes["a-2"]; ok {
+		t.Fatal("a-2 的记录应删除")
+	}
+}
+
+// Agent 退出后 lifecycle 会删掉 cgroup 目录，这时只剩 inode 可用；
+// 必须按 inode 摘表项，否则表里会留下死条目直到下次重启。
+func TestSyncClassesForgetsByInodeWithoutDir(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "a-1")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := sched.CgroupID(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enf := &forgetIDEnforcer{}
+	agents := []*acb.ACB{
+		{ID: "a-1", State: acb.Ready, CgroupPath: dir, Quota: acb.Quota{CPUWeight: 800}},
+	}
+	f := &feedback{list: func() []*acb.ACB { return agents }, enforcer: enf}
+	f.syncClasses()
+	if f.classes["a-1"].ino != want {
+		t.Fatalf("应记下 inode %d，实际 %d", want, f.classes["a-1"].ino)
+	}
+
+	// 目录被删掉后退出，只能按 inode 摘。
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	agents[0].State = acb.Exited
+	f.syncClasses()
+	if len(enf.ids) != 1 || enf.ids[0] != want {
+		t.Fatalf("应按 inode %d 删表项，实际 %v", want, enf.ids)
+	}
+	if len(enf.forgot) != 0 {
+		t.Fatalf("不该再退回按路径删，实际 %v", enf.forgot)
+	}
+}
