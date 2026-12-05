@@ -103,7 +103,7 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 	}
 	if cfg.M1WorkRoot != "" {
 		// bash：M1 白名单命令照旧走工作区执行器，其余命令走通用 L1 受限执行（issue #7）。
-		bash, err := openBashRunner(cfg, &sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, Lookup: workdir}, workdir)
+		bash, err := openBashRunner(cfg, &sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, CgroupRoot: agentCgroupRoot, Lookup: workdir}, workdir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,3 +150,6 @@ func openBashRunner(cfg *config.Config, next sandbox.Runner, lookup func(string)
 	}
 	return &bashRunner{runner: r, log: log}, nil
 }
+
+// agentCgroupRoot 是 Agent cgroup 的根，工具调用的 cgroup 建在它的 calls/ 下（见 trace.go）。
+const agentCgroupRoot = "/sys/fs/cgroup/tianshu"

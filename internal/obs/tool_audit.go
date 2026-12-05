@@ -86,18 +86,27 @@ func (a *ToolAudit) Record(agent, role, tool, outcome, reason string) error {
 	e := Event{Agent: agent, Kind: kind, Data: map[string]any{
 		"role": role, "tool": tool, "outcome": outcome, "reason": reason,
 	}}
-	return a.hub.publish(e, func(record Event) error {
-		line, err := json.Marshal(auditLine{Event: record, Prev: a.prev})
-		if err != nil {
-			return fmt.Errorf("编码工具审计记录: %w", err)
-		}
-		// 一次 Write 写完整行，O_APPEND 下不会和别的写入交错
-		if _, err := a.w.Write(append(line, '\n')); err != nil {
-			return fmt.Errorf("写工具审计记录: %w", err)
-		}
-		a.prev = lineHash(line)
-		return nil
-	})
+	return a.hub.publish(e, a.persist)
+}
+
+// RecordEvent 把运行时以外来源的拦截（目前是 eBPF LSM 的拒绝，规划书 8.3、8.5 节）写进同一份审计日志，
+// 再广播给订阅者；和 Record 共用序号、写入方式和哈希链。调用方给的 Kind、Agent、Data 原样记下。
+func (a *ToolAudit) RecordEvent(e Event) error {
+	return a.hub.publish(e, a.persist)
+}
+
+// persist 在 hub 的锁里把一条已编号的事件写成审计日志的一行，带上前一行的哈希。
+func (a *ToolAudit) persist(record Event) error {
+	line, err := json.Marshal(auditLine{Event: record, Prev: a.prev})
+	if err != nil {
+		return fmt.Errorf("编码工具审计记录: %w", err)
+	}
+	// 一次 Write 写完整行，O_APPEND 下不会和别的写入交错
+	if _, err := a.w.Write(append(line, '\n')); err != nil {
+		return fmt.Errorf("写工具审计记录: %w", err)
+	}
+	a.prev = lineHash(line)
+	return nil
 }
 
 func lineHash(line []byte) string {
