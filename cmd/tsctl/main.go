@@ -86,6 +86,8 @@ func usage() {
   chaos   kill|oom|hang|rmrf ID   故障注入（5.4.2 节，需要 root）；hang 加 --undo 解冻
   chaos   llm --error-rate 0.3 [--url http://127.0.0.1:8900]   模拟服务按比例返回 503
   chaos   daemon                  kill -9 掉 tianshud
+  audit   verify [--config F] [--head H] [FILE]   校验工具审计日志的哈希链（不经 tianshud）
+  policy  check [DIR]             按 tianshud 启动时的规则校验能力表（默认 policies）
 `)
 	os.Exit(2)
 }
@@ -127,6 +129,10 @@ func main() {
 		err = cmdCtx(args[1:])
 	case "chaos":
 		err = cmdChaos(args[1:])
+	case "audit":
+		err = cmdAudit(args[1:], os.Stdout)
+	case "policy":
+		err = cmdPolicy(args[1:], os.Stdout)
 	default:
 		usage()
 	}

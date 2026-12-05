@@ -103,6 +103,37 @@ SSE 从连接建立时开始，慢订阅者可能漏收。现场核对历史记�
 该 Agent 的 cgroup 中。身份检查使用 Unix 对端凭据及 `SO_PEERPIDFD`；
 内核不能确认对端身份时拒绝调用。SDK 收到的结果段保存在本次进程的内存中。
 
+### 审计日志的哈希链（8.5 节，P2）
+
+`data_dir/tool-audit.jsonl` 每行除了事件本身，还带 `prev`：上一行原始字节的 SHA-256，第一行是 64 个 0。
+改、删、插任何一行，下一行的 `prev` 就对不上。tianshud 重启后从文件最后一行接着续链；上次写到一半退出留下的残行
+会先补上换行单独成行，校验时报出来。加链以前写的旧记录（没有 `prev`）只允许整段出现在文件开头。
+`prev` 只写进磁盘，SSE 推给订阅者的事件不带它。
+
+最后一行没有后继，改了它链上看不出来。所以 tianshud 启动时把当前末端写进服务日志（`审计链末端 head=...`），
+需要确认最后一行时拿它对照。校验不经过 tianshud，守护进程没起也能查：
+
+```bash
+bin/tsctl audit verify --config configs/dev.yaml            # 读 data_dir/tool-audit.jsonl
+bin/tsctl audit verify --head <服务日志里的末端> run/data/tool-audit.jsonl
+```
+
+链完整时输出记录数和末端哈希，断了就以非 0 退出并指出第几行。哈希链只能发现改动，不能阻止；
+能写这个文件的人（root、运行 tianshud 的用户）可以把整条链重算一遍，要防这种情况得把末端哈希定期送到别处留底。
+
+### 能力表的校验
+
+tianshud 启动时按 `policy.Load` 校验 `policies_dir` 下的每份能力表，有一份不合格就拒绝启动，日志里写明哪个文件哪个字段：
+字段名拼错（严格解码）、`sandbox.default` 和 `by_tool` 不在 1 到 3、`by_tool`、`snapshot_before`、`approve_if_tainted`
+里的工具没列进 `allow`、`snapshot_before` 的工具不在 L3、`allow` 和 `deny` 重叠、`mem_max` 写法不对、
+`fs.ro`、`fs.rw` 不是绝对路径、`network.egress` 写成了网址、`audit` 不是 `full` 或 `deny_only`、文件名和 `role` 不一致。
+改能力表以后先离线查一遍：
+
+```bash
+bin/tsctl policy check              # 默认 policies/
+bin/tsctl policy check configs/m1-policies
+```
+
 ## Firecracker 实机验收
 
 x86_64 Linux 主机需要 KVM、Go、`mke2fs`，并由运行测试的用户访问 `/dev/kvm`。
