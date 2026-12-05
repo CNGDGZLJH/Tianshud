@@ -101,6 +101,10 @@ func openTools(cfg *config.Config, st *store.Store, assignments []string, events
 		}, Runners: []sandbox.Runner{sandbox.ReadFileRunner{Inputs: inputs, CanRead: policies.CanRead, Workdir: workdir}}},
 		Results: ctxmgr.NewManager(), Audit: toolAudit,
 	}
+	if cfg.TaintApproval {
+		// 守护进程随后会把 Results 换成共用的上下文管理器，这里调用时再取。
+		service.Executor.Tainted = func(agent string) bool { return service.ViewTainted(agent) }
+	}
 	if cfg.M1WorkRoot != "" {
 		// bash：M1 白名单命令照旧走工作区执行器，其余命令走通用 L1 受限执行（issue #7）。
 		bash, err := openBashRunner(cfg, &sandbox.WorkspaceRunner{Root: cfg.M1WorkRoot, CgroupRoot: agentCgroupRoot, Lookup: workdir}, workdir)

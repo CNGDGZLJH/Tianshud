@@ -80,7 +80,7 @@ func (a *ToolAudit) Head() string {
 // Record 只接收服务端可公开的结论；参数、输出和宿主错误不进入审计记录。
 func (a *ToolAudit) Record(agent, role, tool, outcome, reason string) error {
 	kind := "tool.call"
-	if outcome == "denied" {
+	if outcome == "denied" || outcome == "approval_required" {
 		kind = "policy.deny"
 	}
 	e := Event{Agent: agent, Kind: kind, Data: map[string]any{
