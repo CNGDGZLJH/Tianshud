@@ -60,10 +60,6 @@ def run(base: Path, mode: str, timeout: float) -> dict:
                 "workdir": str(out),
             },
         )
-        wait_for(lambda: bool(list(out.glob("waiting-*"))), 60, "Agent 报到")
-        agent = next(out.glob("waiting-*")).name.removeprefix("waiting-")
-        d.restart([f"{agent}:repo/{n}={out / 'repo' / n}" for n in ("calc.py", "util.py")])
-        (out / "go").touch()
         wait_for(lambda: (out / f"{mode}.json").exists(), timeout, f"{mode} 的结果")
     r = load(out, mode)
     return {**judge(r), "raw": r}
