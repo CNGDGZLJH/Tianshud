@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -154,7 +155,15 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{TimedOut: true}, ctx.Err()
 	}
-	if e != nil && (s.Cmd[0] != "grep" || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
+	var exit *exec.ExitError
+	switch {
+	case e == nil:
+	case s.Cmd[0] == "grep" && errors.As(e, &exit) && exit.ExitCode() == 1:
+		// grep 没有匹配，不算失败
+	case (s.Cmd[0] == "test" || s.Cmd[0] == "apply") && errors.As(e, &exit) && exit.ExitCode() > 0:
+		// 测试没过、补丁打不上：输出对模型有用，按非零退出码返回（被信号杀死的仍算执行失败）
+		return Result{ExitCode: exit.ExitCode(), Stdout: out.Bytes()}, nil
+	default:
 		return Result{}, fmt.Errorf("sandbox: workspace %s: %w: %s", s.Cmd[0], e, out.String())
 	}
 	return Result{Stdout: out.Bytes()}, nil
