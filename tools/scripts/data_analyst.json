@@ -1,0 +1,277 @@
+{
+  "role": "analyst",
+  "rules": [
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-001】",
+        "【子问题：1】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    print(f\"{s} 平均体重（克）\\t{st.mean(num('body_mass_g', [r for r in rows if r['species'] == s])):.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 平均体重（克）为 3700.66；Chinstrap 平均体重（克）为 3733.09；Gentoo 平均体重（克）为 5076.02。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-001】",
+        "【子问题：2】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    print(f\"{s} 平均鳍长（毫米）\\t{st.mean(num('flipper_length_mm', [r for r in rows if r['species'] == s])):.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 平均鳍长（毫米）为 189.95；Chinstrap 平均鳍长（毫米）为 195.82；Gentoo 平均鳍长（毫米）为 217.19。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-001】",
+        "【子问题：3】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    rs = [r for r in rows if r['species'] == s]\n    print(f\"{s} 平均喙长（毫米）\\t{st.mean(num('bill_length_mm', rs)):.2f}\")\n    print(f\"{s} 平均喙深（毫米）\\t{st.mean(num('bill_depth_mm', rs)):.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 平均喙长（毫米）为 38.79；Adelie 平均喙深（毫米）为 18.35；Chinstrap 平均喙长（毫米）为 48.83；Chinstrap 平均喙深（毫米）为 18.42；Gentoo 平均喙长（毫米）为 47.50；Gentoo 平均喙深（毫米）为 14.98。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-002】",
+        "【子问题：1】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor i in [\"Biscoe\", \"Dream\", \"Torgersen\"]:\n    print(f\"{i} 记录数\\t{sum(r['island'] == i for r in rows)}\")\nEOF"
+          }
+        },
+        "结论：Biscoe 记录数为 168；Dream 记录数为 124；Torgersen 记录数为 52。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-002】",
+        "【子问题：2】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor i in [\"Biscoe\", \"Dream\", \"Torgersen\"]:\n    print(f\"{i} 物种数\\t{len({r['species'] for r in rows if r['island'] == i})}\")\nEOF"
+          }
+        },
+        "结论：Biscoe 物种数为 2；Dream 物种数为 2；Torgersen 物种数为 1。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-002】",
+        "【子问题：3】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor i in [\"Biscoe\", \"Dream\", \"Torgersen\"]:\n    rs = [r for r in rows if r['island'] == i and r['species'] == 'Adelie']\n    print(f\"{i} 的 Adelie 平均体重（克）\\t{st.mean(num('body_mass_g', rs)):.2f}\")\nEOF"
+          }
+        },
+        "结论：Biscoe 的 Adelie 平均体重（克）为 3709.66；Dream 的 Adelie 平均体重（克）为 3688.39；Torgersen 的 Adelie 平均体重（克）为 3706.37。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-003】",
+        "【子问题：1】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor x in [\"male\", \"female\"]:\n    print(f\"{x} 平均体重（克）\\t{st.mean(num('body_mass_g', [r for r in rows if r['sex'] == x])):.2f}\")\nEOF"
+          }
+        },
+        "结论：male 平均体重（克）为 4545.68；female 平均体重（克）为 3862.27。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-003】",
+        "【子问题：2】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    m = st.mean(num('body_mass_g', [r for r in rows if r['species'] == s and r['sex'] == 'male']))\n    f = st.mean(num('body_mass_g', [r for r in rows if r['species'] == s and r['sex'] == 'female']))\n    print(f\"{s} 雄性比雌性重（克）\\t{m - f:.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 雄性比雌性重（克）为 674.66；Chinstrap 雄性比雌性重（克）为 411.76；Gentoo 雄性比雌性重（克）为 805.09。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-003】",
+        "【子问题：3】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nprint(f\"性别缺失的记录数\\t{sum(r['sex'] == 'NA' for r in rows)}\")\nEOF"
+          }
+        },
+        "结论：性别缺失的记录数为 11。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-003】",
+        "【子问题：4】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nr = max((r for r in rows if r['body_mass_g'] != 'NA'), key=lambda r: float(r['body_mass_g']))\nprint(f\"最重的是 {r['species']} {r['sex']}，体重（克）\\t{float(r['body_mass_g']):.2f}\")\nEOF"
+          }
+        },
+        "结论：最重的是 Gentoo male，体重（克）为 6300.00。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-004】",
+        "【子问题：1】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor y in [\"2007\", \"2008\", \"2009\"]:\n    print(f\"{y} 年记录数\\t{sum(r['year'] == y for r in rows)}\")\nEOF"
+          }
+        },
+        "结论：2007 年记录数为 110；2008 年记录数为 114；2009 年记录数为 120。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-004】",
+        "【子问题：2】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor y in [\"2007\", \"2008\", \"2009\"]:\n    print(f\"{y} 年平均体重（克）\\t{st.mean(num('body_mass_g', [r for r in rows if r['year'] == y])):.2f}\")\nEOF"
+          }
+        },
+        "结论：2007 年平均体重（克）为 4124.54；2008 年平均体重（克）为 4266.67；2009 年平均体重（克）为 4210.29。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-004】",
+        "【子问题：3】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor y in [\"2007\", \"2008\", \"2009\"]:\n    n = sum(r['year'] == y and r['species'] == 'Gentoo' for r in rows)\n    print(f\"{y} 年 Gentoo 记录数\\t{n}\")\nEOF"
+          }
+        },
+        "结论：2007 年 Gentoo 记录数为 34；2008 年 Gentoo 记录数为 46；2009 年 Gentoo 记录数为 44。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-005】",
+        "【子问题：1】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nprint(f\"喙长与体重的相关系数\\t{st.correlation(*pairs('bill_length_mm', 'body_mass_g')):.2f}\")\nEOF"
+          }
+        },
+        "结论：喙长与体重的相关系数为 0.60。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-005】",
+        "【子问题：2】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nprint(f\"喙深与体重的相关系数\\t{st.correlation(*pairs('bill_depth_mm', 'body_mass_g')):.2f}\")\nEOF"
+          }
+        },
+        "结论：喙深与体重的相关系数为 -0.47。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-005】",
+        "【子问题：3】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    rs = [r for r in rows if r['species'] == s]\n    print(f\"{s} 内喙深与体重的相关系数\\t{st.correlation(*pairs('bill_depth_mm', 'body_mass_g', rs)):.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 内喙深与体重的相关系数为 0.58；Chinstrap 内喙深与体重的相关系数为 0.60；Gentoo 内喙深与体重的相关系数为 0.72。"
+      ]
+    },
+    {
+      "when": [
+        "【角色：analyst】",
+        "【任务：data-005】",
+        "【子问题：4】"
+      ],
+      "replies": [
+        {
+          "tool": "bash",
+          "args": {
+            "cmd": "python3 - <<'EOF'\nimport csv\nimport statistics as st\nrows = list(csv.DictReader(open(\"penguins.csv\", encoding=\"utf-8\")))\nSPECIES = [\"Adelie\", \"Chinstrap\", \"Gentoo\"]\ndef num(col, rs=None):\n    return [float(r[col]) for r in (rows if rs is None else rs) if r[col] != \"NA\"]\ndef pairs(a, b, rs=None):\n    ok = [r for r in (rows if rs is None else rs) if r[a] != \"NA\" and r[b] != \"NA\"]\n    return [float(r[a]) for r in ok], [float(r[b]) for r in ok]\nfor s in SPECIES:\n    a, b = pairs('bill_length_mm', 'bill_depth_mm', [r for r in rows if r['species'] == s])\n    print(f\"{s} 喙长与喙深之比的平均\\t{st.mean(x / y for x, y in zip(a, b)):.2f}\")\nEOF"
+          }
+        },
+        "结论：Adelie 喙长与喙深之比的平均为 2.12；Chinstrap 喙长与喙深之比的平均为 2.65；Gentoo 喙长与喙深之比的平均为 3.18。"
+      ]
+    }
+  ]
+}

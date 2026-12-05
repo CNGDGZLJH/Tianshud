@@ -1,1 +1,56 @@
-# 场景二：并行数据分析（第 3 周）
+# 场景二：并行数据分析
+
+规划书 9.1.2 节。一个 Coordinator 把分析问题拆成 3 到 5 个子问题，派给 Analyst 并行处理（各自写 Python 算数据），
+Reporter 汇总成报告。特点是**宽**：并行度高，所有 Agent 共用同一大段数据说明，最能体现上下文共享和资源准入。
+**报告里能找到每一个标准答案数字才算成功。**
+
+负责人：安南。
+
+## 目录
+
+```
+scenarios/data/
+├── datasets/penguins.csv   数据：帕尔默企鹅，344 行，CC0（来源和 MD5 写在 penguins.md 里）
+├── datasets/penguins.md    数据说明：列的含义、单位、缺失值、约定。所有 Agent 共用的那一大段
+├── roles.py                三个角色的说明、工具表、任务和子问题标记、解析子问题（天枢版和 B0 共用）
+├── gen_scripts.py          由 SPECS 生成 tasks/*/task.json 和模拟服务剧本 tools/scripts/data_*.json
+├── check.py                判分：报告里找全 expected 的数字
+├── tasks/<任务 ID>/task.json
+└── tests/
+```
+
+## 任务格式
+
+```jsonc
+{
+  "id": "data-001",
+  "dataset": "penguins",                    // datasets/ 下的 <名字>.csv 和 <名字>.md
+  "question": "三种企鹅的体型有什么差别？哪一种最大？",
+  "subquestions": ["每个物种的平均体重（克）是多少？", "..."],   // 参考拆法，3 到 5 个；模拟服务的 Coordinator 按它回复
+  "expected": [{"sub": 1, "label": "Adelie 平均体重（克）", "value": 3700.66}, "..."],
+  "timeout_s": 600
+}
+```
+
+`expected` 不手写：`gen_scripts.py` 给每个子问题配一段只用标准库的参考代码，在数据上真的跑一遍，输出就是标准答案。
+改了 SPECS 或数据以后运行 `python3 scenarios/data/gen_scripts.py`，测试会检查生成物是不是最新的。
+
+判分（`check.py`）：取出报告里的全部数字，每个标准答案都要有一个数字和它相差不超过 0.051
+（答案保留两位小数，少写一位也算对；可以带千分位逗号）。计数这类小整数可能被别处的同一个数字碰巧命中，判分偏宽，用的时候心里有数。
+
+现在有 5 个任务（data-001 到 data-005：体型、岛屿分布、性别差异、年份变化、喙形与体重），共 17 个子问题。
+
+## 消息布局（天枢版和 B0 一致）
+
+| Agent | 历史 |
+|---|---|
+| Coordinator | 系统说明 → 数据说明 → `【任务：id】\n分析问题：…` |
+| Analyst k | 系统说明 → 数据说明 → `【任务：id】【子问题：k】\n子问题：…` |
+| Reporter | 系统说明 → `【任务：id】\n分析问题：…` → 每个子问题一条 `子问题 k：…\n<Analyst 的结论>` |
+
+数据说明在天枢版里是一个共享段（只存一份，各 Agent 映射同一个句柄），在 B0 里每个 Agent 各复制一份。
+
+## 两种跑法
+
+- **B0**（LangGraph 版）：`python3 scenarios/b0/data.py --task data-001`，见 `scenarios/b0/README.md`。
+- **天枢版**：还没写（第 3 周），照场景一的写法用 SDK 写三个 Agent 程序和 `run.py`，提示词、工具表从 `roles.py` 取。
