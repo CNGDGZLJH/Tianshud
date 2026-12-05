@@ -3,6 +3,7 @@
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -115,3 +116,29 @@ def test_prefix_cache_lru_capacity():
     c.hits(b)
     c.hits(b + b)  # 第三块挤掉最久没用的 a
     assert c.hits(a)[0] == 0
+
+
+def post_chaos(base, rate):
+    req = urllib.request.Request(
+        base[: -len("/v1")] + "/chaos",
+        data=json.dumps({"error_rate": rate}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.load(r)
+
+
+def test_chaos_error_rate(server):
+    """tsctl chaos llm：error_rate=1 时全部 503，设回 0 后恢复。"""
+    assert post_chaos(server, 1.0) == {"error_rate": 1.0}
+    with pytest.raises(urllib.error.HTTPError) as e:
+        chat(server, [{"role": "user", "content": "你好"}])
+    assert e.value.code == 503
+    post_chaos(server, 0)
+    assert chat(server, [{"role": "user", "content": "你好"}])["choices"]
+
+
+def test_chaos_rejects_bad_rate(server):
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post_chaos(server, 1.5)
+    assert e.value.code == 400
