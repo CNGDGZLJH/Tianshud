@@ -3,7 +3,11 @@ sandbox:
   default: 1
 tools:
   allow: [read_file, bash]
+  # bash 执行前把工作目录复制一份（L1 检查点）；大面积删除会自动回滚（issue #7）
+  snapshot_before: [bash]
 fs:
   ro: [/work/repo]
+  # 白名单外的 bash 命令在通用 L1 执行器里可写工作目录（.git 被盖住）
+  rw: [/work/repo]
   never: ["**/.git", "**/.env", "~/.ssh", "~/.aws"]
 audit: full

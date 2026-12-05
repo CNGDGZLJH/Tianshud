@@ -134,8 +134,9 @@ func (c *Capability) validate() error {
 		if !slices.Contains(c.Tools.Allow, t) {
 			return fmt.Errorf("tools.snapshot_before 里的 %q 不在 tools.allow 里", t)
 		}
-		if c.level(t) != 3 {
-			return fmt.Errorf("tools.snapshot_before 里的 %q 要在 L3 执行（执行前快照只有 microVM 支持），现在是 L%d", t, c.level(t))
+		// L3 打 microVM 快照；L1 只有通用 bash 有目录检查点（BashRunner，定义 5.1）。
+		if lv := c.level(t); lv != 3 && (t != "bash" || lv != 1) {
+			return fmt.Errorf("tools.snapshot_before 里的 %q 要在 L3 执行（L1 只有 bash 支持目录检查点），现在是 L%d", t, lv)
 		}
 	}
 	for _, t := range c.Taint.ApproveIfTainted {

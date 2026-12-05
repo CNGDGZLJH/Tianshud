@@ -50,8 +50,11 @@ func (e *Executor) RunTool(ctx context.Context, agent, role, tool string, args m
 		protected, ok := r.(interface {
 			RunWithSnapshot(context.Context, sandbox.Spec) (sandbox.Result, error)
 		})
-		if !ok || r.Level() != sandbox.L3 {
-			return sandbox.Result{}, fmt.Errorf("%w: %s 需要支持执行前快照的 L3 执行器", ErrToolUnavailable, tool)
+		// L3 的快照是 VM 快照；L1 的检查点是工作目录副本（规划书定义 5.1），执行器要明确声明。
+		_, dirCheckpoint := r.(interface{ DirCheckpoint() })
+		snapshotLevel := r.Level() == sandbox.L3 || r.Level() == sandbox.L1 && dirCheckpoint
+		if !ok || !snapshotLevel {
+			return sandbox.Result{}, fmt.Errorf("%w: %s 需要支持执行前快照的执行器（L3 或带目录检查点的 L1）", ErrToolUnavailable, tool)
 		}
 		run = protected.RunWithSnapshot
 	}

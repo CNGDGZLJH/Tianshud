@@ -125,7 +125,7 @@ bin/tsctl audit verify --head <服务日志里的末端> run/data/tool-audit.jso
 
 tianshud 启动时按 `policy.Load` 校验 `policies_dir` 下的每份能力表，有一份不合格就拒绝启动，日志里写明哪个文件哪个字段：
 字段名拼错（严格解码）、`sandbox.default` 和 `by_tool` 不在 1 到 3、`by_tool`、`snapshot_before`、`approve_if_tainted`
-里的工具没列进 `allow`、`snapshot_before` 的工具不在 L3、`allow` 和 `deny` 重叠、`mem_max` 写法不对、
+里的工具没列进 `allow`、`snapshot_before` 的工具不在 L3（L1 的 `bash` 除外，它用目录检查点）、`allow` 和 `deny` 重叠、`mem_max` 写法不对、
 `fs.ro`、`fs.rw` 不是绝对路径、`network.egress` 写成了网址、`audit` 不是 `full` 或 `deny_only`、文件名和 `role` 不一致。
 改能力表以后先离线查一遍：
 
@@ -214,3 +214,30 @@ Firecracker 状态变更会等到响应或单次请求的 30 秒超时，执行�
 服务端从 `Result.SnapshotDir` 取得已完成快照的目录。工具执行或恢复运行报错时也要检查
 该字段。它仅供宿主恢复及回收使用，序列化结果时会省略。每次快照都会保存完整内存，
 部署方需为目录分配磁盘预算，并在回滚窗口结束后回收对应快照。实机验收使用只读外部磁盘。
+
+## 通用 bash：L1 受限执行（issue #7 第 2 块，规划书 5.2 节）
+
+`BashRunner`（`bash_linux.go`）接在 `policy.BuildBash` 后面。M1 白名单里的场景命令（coder 的 `git diff`、
+`git apply <<'EOF'`，tester 的 `python3 - <<'EOF'`）照旧交给 `WorkspaceRunner`；其余命令在 L1 里执行：
+
+- **命名空间**：bwrap 新建挂载、PID、网络、IPC、UTS 命名空间，网络里只有回环网卡；去掉全部能力，清空环境变量。
+- **文件视图**：只挂只读的 `/usr` 和这个 Agent 的工作目录（`/work/repo`），宿主家目录、`/root`、`/etc`、守护进程 socket 都看不见。
+  能力表 `fs.rw` 含 `/work/repo` 时工作目录可写，否则只读；`fs.never` 里 `**/名字` 形式的条目在工作目录顶层盖住（例如 `.git`）。
+- **seccomp**：不引入 libseccomp，直接拼经典 BPF 交给 `bwrap --seccomp`；黑名单照代码 5.1，另加 `kexec_file_load`、
+  `open_by_handle_at`、`userfaultfd`，以及带新建命名空间标志位的 `clone`。
+- **资源**：以 root 运行时每次调用单独建工具 cgroup（`/sys/fs/cgroup/tianshu/tools/...`），默认内存 1 GiB、进程 256；
+  默认超时 60 秒（最长 10 分钟），输出上限 1 MiB；结束后读 OOM 次数、回收 cgroup。
+- **检查点与回滚**（定义 5.1）：能力表 `snapshot_before` 里有 `bash` 时，执行前把工作目录复制到
+  `data_dir/l1-snapshots/<Agent>/<序号>`（`cp -a --reflink=auto`）；执行后发现大面积删除就自动回滚，并在输出末尾告诉 Agent。
+  规划书写的是 overlay 上层目录；openEuler 24.03 的 bubblewrap 0.8 没有 overlay，目录副本效果相同。
+- **记录**：每次执行追加一行到 `data_dir/bash-exec.jsonl`：退出码、超时、OOM 次数、快照、是否回滚、耗时；命令原文不记，只记长度。
+
+**没有做到的**：openEuler 24.03 的内核没启用 Landlock，文件边界靠「只挂需要的目录」，不是代码 5.1 的 Landlock；
+L1 一律没有网络，`network.egress` 白名单留给 L3。快照目录目前不自动回收，长跑实验要留意 `data_dir` 的磁盘。
+
+验证（openEuler，root，先 `make build`）：
+
+```bash
+TIANSHU_TEST_BWRAP=1 go test -count=1 ./internal/sandbox ./internal/policy ./cmd/tianshud
+sudo .venv/bin/python bench/accept/bash_l1.py --out /tmp/bash-l1   # 真 tianshud 上 9 项检查
+```

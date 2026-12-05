@@ -35,7 +35,7 @@ func TestValidateRejects(t *testing.T) {
 		{"允许和禁止冲突", base + "tools: {allow: [bash], deny: [bash]}\n", "同时出现"},
 		{"工具名重复", base + "tools: {allow: [bash, bash]}\n", "重复"},
 		{"工具名非法", base + "tools: {allow: [Bash]}\n", "工具名"},
-		{"快照工具不是 L3", base + "tools: {allow: [bash], snapshot_before: [bash]}\n", "L3"},
+		{"快照工具不是 L3", base + "tools: {allow: [read_file], snapshot_before: [read_file]}\n", "L3"},
 		{"快照工具没允许", base + "tools: {allow: [read_file], snapshot_before: [bash]}\n", "snapshot_before"},
 		{"污点审批工具没允许", base + "tools: {allow: [read_file]}\ntaint: {approve_if_tainted: [bash]}\n", "approve_if_tainted"},
 		{"内存写法错", base + "resources: {mem_max: 4 gigs}\n", "mem_max"},
