@@ -58,6 +58,9 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	if s.Level != L1 || s.Policy == "" || len(s.Cmd) == 0 {
 		return Result{}, ErrInputNotAssigned
 	}
+	if s.Policy == "analyst" {
+		return runAnalyst(ctx, d, s)
+	}
 	if s.Policy == "tester" && s.Cmd[0] != "test" && s.Cmd[0] != "read_file" {
 		return Result{}, ErrInputNotAssigned
 	}

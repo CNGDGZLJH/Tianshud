@@ -1,0 +1,7 @@
+# 场景二 Reporter（M1）：只调模型、收发消息、读写黑板，不用沙箱工具。
+role: reporter
+sandbox:
+  default: 1
+tools:
+  allow: []
+audit: full
