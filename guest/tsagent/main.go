@@ -19,6 +19,10 @@ func main() {
 		fmt.Println(version.Version)
 		return
 	}
+	if err := initSystem(); err != nil { // 作 microVM 的 PID 1 时先挂文件系统
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
 	if err := serve(version.Version); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)

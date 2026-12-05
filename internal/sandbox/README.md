@@ -241,3 +241,57 @@ L1 一律没有网络，`network.egress` 白名单留给 L3。快照目录目前
 TIANSHU_TEST_BWRAP=1 go test -count=1 ./internal/sandbox ./internal/policy ./cmd/tianshud
 sudo .venv/bin/python bench/accept/bash_l1.py --out /tmp/bash-l1   # 真 tianshud 上 9 项检查
 ```
+
+## L3 快照池与通用命令执行（12.03，安南代王浩推进）
+
+规划书 5.3 节、5.5 节第 5 到 8 步。
+
+- **根盘**：`make rootfs`（`scripts/make-rootfs.sh`）在 openEuler 上用宿主的 dnf 源把 bash、coreutils、python3、pytest、git 装进临时目录，放入静态编译的 `tsagent` 作 `/sbin/tsagent`，打成只读 ext4（约 490 MB，下载约 50 MB）。内核参数 `init=/sbin/tsagent`：tsagent 作 PID 1 时挂 `/proc`、`/sys`、`/dev`，`/work` 和 `/tmp` 是 tmpfs。guest 没有网卡。
+- **tsagent 协议**：问候帧之后一个请求。除原来的 `read_file` 外新增 `exec`（argv、工作目录、环境、标准输入、超时；新进程组，超时杀整组，两路输出各截到 1 MiB）、`put`、`get`（只限 `/work`、`/tmp` 下的规范路径，不跟符号链接）、`ping`，正文 JSON（`guest/protocol/tool.go`）。宿主侧 `sandbox.GuestExec`、`GuestPut`、`GuestGet`、`GuestPing`。
+- **L3 执行器** `sandbox.GuestExecRunner`：每个 Agent 一台 VM，命令在 VM 里执行；能力表 `snapshot_before` 里的工具执行前给同一台 VM 打完整快照，快照目录交给调用方。
+- **快照池** `sandbox.VMPool`：冷启动一台 VM，tsagent 就绪后打金快照；每台 VM 用新的 Firecracker 进程从金快照恢复，各有自己的目录、API 套接字和 vsock（`vsock_override`，不需要 jailer）；后台补池到 `Size`；`Acquire` 池空时现场从快照恢复，不冷启动；`Rollback` 换回任意快照，套接字路径不变；`Release` 销毁。根盘只读、所有 VM 共用，写入都在 guest 内存里，VM 快照就是完整检查点。
+
+实机验收（openEuler 24.03 LTS SP3 虚拟机，内核 6.6.0-132.0.0.111.oe2403sp3，嵌套 KVM，root）：
+
+```bash
+make rootfs                                      # 或 sudo scripts/make-rootfs.sh /root/.local/share/tianshu/rootfs.ext4
+a=/root/.local/share/tianshu
+export TIANSHU_TEST_FIRECRACKER=$a/firecracker-v1.18.0/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64
+export TIANSHU_TEST_KERNEL=$a/firecracker-v1.18.0/vmlinux-6.1.155 TIANSHU_TEST_ROOTFS=$a/rootfs.ext4
+TIANSHU_BENCH_OUT=/tmp/E3-L3.csv go test -count=1 -v ./internal/sandbox -run ^TestVMPool
+```
+
+| 项 | 结果 |
+|---|---|
+| L3 冷启动（起 Firecracker 到 tsagent 应答，5 次中位） | 881.4 ms，Firecracker RSS 60.8 MB |
+| L3 快照恢复（5 次中位） | 25.6 ms，RSS 18.9 MB（内存按需从快照文件换入） |
+| 连续 20 次 `Acquire`（池 4 台） | 池命中 12、池空现场恢复 8、**冷启动 0**；命中约 0 ms，现场恢复 21–33 ms |
+| microVM 里 `python3 -m pytest` | 通过（233 ms） |
+| 经 `policy.Executor`：`bash` 执行前快照 → `rm -rf --no-preserve-root /` → `Rollback` | `/work` 被清空；回滚 60.3 ms，文件回来，pytest 照常通过 |
+
+这台机器的 openEuler 虚拟机是嵌套虚拟化，冷启动比物理机慢；第 9 章的正式数字要在实验室物理机上再测。
+Firecracker v1.18.0 和 CI 内核的 SHA-256 与上文资产表一致；oe 连不上 s3.amazonaws.com，内核是在 3090 上下载后拷进去的。
+
+### 接进 tianshud（12.03）
+
+配置里写 `l3` 一节（`configs/dev.yaml` 末尾有注释掉的示例）就打开：tianshud 启动时起快照池（目录 `data_dir/l3/pool`，启动时清空），
+能力表里列为 L3 的工具交给 `PoolRunner`（`fcpool_runner_linux.go`）：Agent 第一次调 L3 工具时从池里分到一台独占的 VM，
+建好 `/work/repo`，有工作目录就把普通文件拷进去（跳过隐藏项，总量 64 MiB 以内）；之后这个 Agent 的 L3 调用都在这台 VM 里排队执行，
+Agent 退出后 5 秒内回收。没有专门构造器时 `bash` 用 `policy.BuildShell`（`{"cmd": ...}` 交给 `/bin/bash -c`，只在 L3 执行）。
+`snapshot_before` 里的工具执行前打 VM 快照（每台留最近 `keep_snapshots` 个）；执行后 `/work/repo` 一半以上的文件没了、或者 guest 不再应答，
+就自动回滚到执行前快照，并在输出末尾告诉 Agent（和 L1 的 `BashRunner` 同一条规则）。
+
+真 tianshud 上的验收（openEuler 24.03 SP3 虚拟机，root，嵌套 KVM）：`sudo scripts/l3-accept.sh`，连跑 3 次都通过：
+
+| 项 | 结果 |
+|---|---|
+| coder 的 bash 在哪执行 | `uname -r` 是 guest 内核 `6.1.155+`；VM 里看不到宿主的 `/root/.ssh`、`/run/tianshu` |
+| microVM 里跑 pytest | `2 passed` |
+| `rm -rf --no-preserve-root /` | `/work/repo` 被清空（11 个文件），自动回滚到执行前快照；接着 `ls` 文件都在，pytest 照常 `2 passed` |
+| 连续派生 20 个 coder，各调一次 bash（池 4 台） | 20/20 成功；冷启动只有金快照那 1 次，其余全部从快照恢复（池空现场恢复 0–1 次）；每次分配 27–470 ms |
+
+快照目录放在磁盘上：每个 Agent 第一次调 bash 都写一份 256 MiB 的完整内存快照，20 个并发放在 tmpfs 的 /tmp 上会把它写满（第一次试跑就是这样失败的）。
+
+还没做：`tsctl spawn --sandbox 3`（让 Agent 进程本身跑在 microVM 里）没有做；现在是按能力表把工具调用送进 microVM，
+API 里已有的 `sandbox_level` 只记进 ACB，不影响工具走哪一级。回滚后的 ACB 与上下文视图版本（定义 5.1 的另两部分）还没串起来；
+回滚只有自动这一种入口（没有给运维的接口，加接口要改 API）；差量快照是 P2。

@@ -98,8 +98,8 @@ plots:  ## 只重新汇总结果、画图（不跑实验）
 	$(PY) bench/collect.py
 	$(PY) bench/plots/make_all.py
 
-rootfs:  ## 构建 microVM 的根文件系统和内核镜像（王浩）
-	@echo "make rootfs 还没有实现（第 5 章，王浩）"; exit 1
+rootfs:  ## 构建 microVM 的只读根盘 run/rootfs.ext4（openEuler 上用 dnf，要 sudo；内核用 Firecracker CI 的 vmlinux，见 internal/sandbox/README.md）
+	sudo scripts/make-rootfs.sh run/rootfs.ext4
 
 clean:  ## 删除编译产物和运行时文件
 	rm -rf $(BIN) run
