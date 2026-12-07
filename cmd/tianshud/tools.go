@@ -168,6 +168,7 @@ func openBashRunner(cfg *config.Config, next sandbox.Runner, lookup func(string)
 	}
 	if os.Geteuid() == 0 {
 		r.CgroupParent = "/sys/fs/cgroup/tianshu/tools"
+		r.CgroupRoot = agentCgroupRoot // 接上 eBPF 时用工具调用的受管 cgroup（trace.go）
 	}
 	return &bashRunner{runner: r, log: log}, nil
 }

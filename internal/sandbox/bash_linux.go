@@ -23,6 +23,9 @@ import (
 // 去掉全部能力、清空环境变量，加载 seccomp 黑名单；只挂系统的 /usr 和这个 Agent 的工作目录
 // （挂在 /work/repo），宿主的家目录、/root、/etc、守护进程的 socket 都看不见。
 // 配了 CgroupParent 时，每次调用单独建一个工具 cgroup，限制内存和进程数，结束后读 OOM 次数并回收。
+// 配了 CgroupRoot 且 Spec.Cgroup 非空时（tianshud 接上 eBPF，给这次调用建了受管的 cgroup），
+// 直接用这次调用的 cgroup 当工具 cgroup，同样限内存和进程数：eBPF 按 cgroup 认进程，
+// bash 的进程不在受管 cgroup 里，LSM 就拦不到它，任务树也挂不上它。
 //
 // Spec.Cmd 是 ["bash", 命令, "ro"|"rw"]，由 policy.BuildBash 按能力表构造；其他形式的命令
 // （M1 白名单、只读工具）交给 Next。
@@ -34,6 +37,7 @@ type BashRunner struct {
 	Lookup       func(string) (string, error) // Agent → ACB 里的工作目录
 	SnapshotRoot string                       // 执行前快照放在这里，每个 Agent 一个子目录；空表示不支持快照
 	CgroupParent string                       // 工具 cgroup 的父目录，例如 /sys/fs/cgroup/tianshu/tools；空表示不建
+	CgroupRoot   string                       // Spec.Cgroup 的相对起点（tianshud 里是 /sys/fs/cgroup/tianshu）；空表示不用 Spec.Cgroup
 	MemMax       int64                        // 每次调用的内存上限（字节），默认 1 GiB
 	PidsMax      int                          // 每次调用的进程数上限，默认 256
 	Timeout      time.Duration                // 默认 60 秒；Spec.Timeout 更小时用 Spec 的
@@ -239,7 +243,7 @@ func (r *BashRunner) exec(ctx context.Context, s Spec, rec *BashRecord) (Result,
 	cmd.Env = []string{}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 
-	group, err := r.toolCgroup(s.Agent)
+	group, err := r.toolCgroup(s.Agent, s.Cgroup)
 	if err != nil {
 		return Result{}, err
 	}
@@ -370,25 +374,44 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // toolCgroup 是一次调用专用的 cgroup。
 type toolCgroup struct {
-	dir string
-	f   *os.File
+	dir      string
+	f        *os.File
+	borrowed bool // 用的是 tianshud 给这次调用建的 cgroup：只杀进程，不删目录（tianshud 读完内核事件再删）
 }
 
-func (r *BashRunner) toolCgroup(agent string) (*toolCgroup, error) {
-	if r.CgroupParent == "" {
+// JoinsCgroup 声明这个执行器会把命令放进 Spec.Cgroup（观测按工具调用认领进程、eBPF LSM 按它拦截）。
+// 交给 Next 的命令（M1 白名单）由 WorkspaceRunner 放进去。
+func (*BashRunner) JoinsCgroup() {}
+
+// toolCgroup 建这次调用的工具 cgroup。call 是 Spec.Cgroup：非空且配了 CgroupRoot 时用这个已有的
+// cgroup（由 tianshud 建好、交给 eBPF 受管，结束后也由它删），否则在 CgroupParent 下新建。
+func (r *BashRunner) toolCgroup(agent, call string) (*toolCgroup, error) {
+	var g *toolCgroup
+	switch {
+	case call != "" && r.CgroupRoot != "":
+		if !filepath.IsLocal(call) {
+			return nil, fmt.Errorf("sandbox: cgroup 路径 %q 无效", call)
+		}
+		dir := filepath.Join(r.CgroupRoot, call)
+		if err := os.WriteFile(filepath.Join(filepath.Dir(dir), "cgroup.subtree_control"), []byte("+memory +pids"), 0); err != nil {
+			return nil, fmt.Errorf("sandbox: 给工具调用的 cgroup 开 memory、pids 控制器: %w", err)
+		}
+		g = &toolCgroup{dir: dir, borrowed: true}
+	case r.CgroupParent != "":
+		if err := os.MkdirAll(r.CgroupParent, 0o755); err != nil {
+			return nil, fmt.Errorf("sandbox: 建工具 cgroup 父目录: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(r.CgroupParent, "cgroup.subtree_control"), []byte("+memory +pids"), 0); err != nil {
+			return nil, fmt.Errorf("sandbox: 给工具 cgroup 开 memory、pids 控制器: %w", err)
+		}
+		dir := filepath.Join(r.CgroupParent, fmt.Sprintf("%s-%d-%d", agent, os.Getpid(), r.seq.Add(1)))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("sandbox: 建工具 cgroup: %w", err)
+		}
+		g = &toolCgroup{dir: dir}
+	default:
 		return nil, nil
 	}
-	if err := os.MkdirAll(r.CgroupParent, 0o755); err != nil {
-		return nil, fmt.Errorf("sandbox: 建工具 cgroup 父目录: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(r.CgroupParent, "cgroup.subtree_control"), []byte("+memory +pids"), 0); err != nil {
-		return nil, fmt.Errorf("sandbox: 给工具 cgroup 开 memory、pids 控制器: %w", err)
-	}
-	dir := filepath.Join(r.CgroupParent, fmt.Sprintf("%s-%d-%d", agent, os.Getpid(), r.seq.Add(1)))
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("sandbox: 建工具 cgroup: %w", err)
-	}
-	g := &toolCgroup{dir: dir}
 	mem, pids := r.MemMax, r.PidsMax
 	if mem <= 0 {
 		mem = defaultMemMax
@@ -400,14 +423,14 @@ func (r *BashRunner) toolCgroup(agent string) (*toolCgroup, error) {
 		"memory.max": strconv.FormatInt(mem, 10), "memory.swap.max": "0",
 		"pids.max": strconv.Itoa(pids), "memory.oom.group": "1",
 	} {
-		err := os.WriteFile(filepath.Join(dir, file), []byte(val), 0)
+		err := os.WriteFile(filepath.Join(g.dir, file), []byte(val), 0)
 		noSwapFile := file == "memory.swap.max" && errors.Is(err, os.ErrNotExist) // 内核没开 swap 记账
 		if err != nil && !noSwapFile {
 			g.remove()
 			return nil, fmt.Errorf("sandbox: 写工具 cgroup 的 %s: %w", file, err)
 		}
 	}
-	f, err := os.Open(dir)
+	f, err := os.OpenFile(g.dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		g.remove()
 		return nil, fmt.Errorf("sandbox: 打开工具 cgroup: %w", err)
@@ -442,6 +465,9 @@ func (g *toolCgroup) remove() {
 		_ = g.f.Close()
 	}
 	g.kill()
+	if g.borrowed {
+		return
+	}
 	for range 200 {
 		if os.Remove(g.dir) == nil || errors.Is(os.Remove(g.dir), os.ErrNotExist) {
 			return
