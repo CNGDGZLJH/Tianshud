@@ -40,6 +40,18 @@ sudo "$TIANSHU_BENCH_PYTHON" -u \
 
 断点续跑加 `--resume`，并再次指定相同日期和种子。核对每轮 `success`、`timed_tasks`、`enforcer` 和各段样本数。排队区间从客户端提交前到 Agent 首次进入程序，包含依赖等待、准入和启动。模型和工具按最终成功执行轮次统计。各 Agent 样本可在墙钟上重叠。
 
+## 2026-12-08 E1 分段补测结果
+
+seed 2～5 的 64 组全部 `status=ok`、`success=1`；1920 个任务全部完成，无最终失败、阻塞或超时。每组 `timed_tasks` 和 `queue_samples` 均等于任务数，模型和工具各 6568 个样本。同一种子及任务规模下，各策略的 workload 哈希和模型/工具样本数一致；计时字段均有限、非负，排队 P95 不超过总耗时。CSV 的 enforcer 与配置匹配：16 组 sched_ext，其余 48 组 noop（应用层准入仍独立生效）。
+
+低内存 N=50 的 FIFO 共 13 次 OOM/重启，critical 共 7 次；admission 和 scx 无 OOM/重启。所有故障最终恢复，不能把“64 次运行失败 0 次”写成“零 OOM”。
+
+归档：[64 组原表](w4-data/E1-timing-seeds2-5.csv)、[原始元数据](w4-data/E1-timing-seeds2-5-meta.json)、[五种子合并表](w4-data/E1-timing-all-seeds.csv)。合并后为 80 行、2400 个排队样本、模型和工具各 8272 个样本。保留 source_batch 区分来源；seed 1 缺少 OOM 和实际执行器证据的字段保持空值，没有填零。
+
+N=50、512 MiB 下，五个种子的总耗时中位数分别为 FIFO 96.08s、critical 88.44s、admission 353.84s、scx 353.85s。各轮排队中位数的跨种子中位数分别为 45.408s、45.401s、170.902s、171.881s；这不是把全部原始任务样本合并后的总体中位数。结果支持准入以更长等待换取本批次无 OOM，不支持 sched_ext 在该负载上显著加速。
+
+元数据记录 openEuler 26.09、6.18.48-schedx2、performance governor，但 machine.git_commit 为空、git_dirty 为 null。提交 817c62e 在运行前已创建，仅有会话执行顺序依据，不能替代自动采集的基线证明。保留原始元数据，不事后填充。seed 1 来自先前恢复批次，五种子表用于汇总观察，不能宣称全部来自同一已验证提交。
+
 ## 团队交付
 
 12 月 17 日三人按答辩计划彩排，记录每段耗时和问题。12 月 21 日录制 A 线生命周期、通信及调度片段。12 月 22 日参加计时试讲。提交前在干净提交和新 openEuler 环境核对构建、从零复现、图表重生成和核心包覆盖率。

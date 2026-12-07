@@ -1,0 +1,198 @@
+{
+  "experiment": {
+    "id": "E1",
+    "title": "调度",
+    "owner": "刘金河",
+    "scenario": "synth",
+    "hypothesis": "关键路径加准入加 sched_ext 能缩短总完成时间并减少 OOM",
+    "metrics": [
+      "makespan_s",
+      "oom"
+    ],
+    "runner": {
+      "cmd": [
+        "python3",
+        "bench/synth_arm.py",
+        "--preset",
+        "{preset}",
+        "--order",
+        "{order}",
+        "--admission",
+        "{admission}",
+        "--enforcer",
+        "{enforcer}",
+        "--memory-mib",
+        "{memory_mib}",
+        "--n-agents",
+        "{n_agents}",
+        "--seed",
+        "{seed}",
+        "--timeout",
+        "600"
+      ],
+      "timeout_s": 720
+    },
+    "grid": {
+      "fifo": {
+        "preset": "e1",
+        "order": "fifo",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 512
+      },
+      "fifo-n10-m2048": {
+        "preset": "e1",
+        "order": "fifo",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 2048
+      },
+      "fifo-n50-m512": {
+        "preset": "e1",
+        "order": "fifo",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 512
+      },
+      "fifo-n50-m2048": {
+        "preset": "e1",
+        "order": "fifo",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 2048
+      },
+      "critical": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 512
+      },
+      "critical-n10-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 2048
+      },
+      "critical-n50-m512": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 512
+      },
+      "critical-n50-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "off",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 2048
+      },
+      "admission": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 512
+      },
+      "admission-n10-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "noop",
+        "n_agents": 10,
+        "memory_mib": 2048
+      },
+      "admission-n50-m512": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 512
+      },
+      "admission-n50-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "noop",
+        "n_agents": 50,
+        "memory_mib": 2048
+      },
+      "scx": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "sched_ext",
+        "n_agents": 10,
+        "memory_mib": 512
+      },
+      "scx-n10-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "sched_ext",
+        "n_agents": 10,
+        "memory_mib": 2048
+      },
+      "scx-n50-m512": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "sched_ext",
+        "n_agents": 50,
+        "memory_mib": 512
+      },
+      "scx-n50-m2048": {
+        "preset": "e1",
+        "order": "critical_path",
+        "admission": "on",
+        "enforcer": "sched_ext",
+        "n_agents": 50,
+        "memory_mib": 2048
+      }
+    },
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "",
+    "git_dirty": null,
+    "kernel": "6.18.48-schedx2",
+    "os": "openEuler 26.09",
+    "machine": "x86_64",
+    "cpu_model": "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz",
+    "cpu_count": 8,
+    "mem_gb": 14.9,
+    "cpu_governor": "performance",
+    "python": "3.11.13",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-07T21:52:05"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--exp",
+    "E1",
+    "--seeds",
+    "2,3,4,5",
+    "--date",
+    "e1-timing-closeout",
+    "--resume"
+  ]
+}
