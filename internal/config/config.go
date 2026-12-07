@@ -23,6 +23,16 @@ type Config struct {
 	Gateway     GatewayConfig     `yaml:"gateway"`
 	Context     ContextConfig     `yaml:"context"`
 	Experiment  *ExperimentConfig `yaml:"experiment"`
+	Capacity    CapacityConfig    `yaml:"capacity"`
+}
+
+// CapacityConfig 配置任务准入预算，省略的维度沿用默认值。
+type CapacityConfig struct {
+	Mem *float64 `yaml:"mem"` // 字节
+	CPU *float64 `yaml:"cpu"` // 等效核数
+	LLM *float64 `yaml:"llm"` // 每秒调用数
+	KV  *float64 `yaml:"kv"`  // token 数
+	VM  *float64 `yaml:"vm"`  // microVM 数
 }
 
 // ExperimentConfig 隔离场景三的 cgroup 并配置调度消融。

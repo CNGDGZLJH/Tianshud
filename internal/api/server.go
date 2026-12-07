@@ -467,6 +467,8 @@ func Serve(l net.Listener, h http.Handler) error {
 			return ctx
 		},
 	}
+	// Serve 返回时关闭已接受的连接，避免重启后旧 keep-alive 请求仍访问旧状态。
+	defer func() { _ = srv.Close() }()
 	return srv.Serve(l)
 }
 

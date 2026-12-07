@@ -131,10 +131,21 @@ def inject(fault: dict, cfg: dict) -> None:
 
 
 def main(argv=None) -> int:
+    entered = time.monotonic_ns()
     argv = argv if argv is not None else sys.argv[1:]
-    if len(argv) != 2:
-        print("用法：agent.py <负载文件> <节点 ID>", file=sys.stderr)
+    timing_dir = os.environ.get("TIANSHU_E1_TIMING_DIR")
+    if len(argv) != (3 if timing_dir else 2):
+        print("用法：agent.py <负载文件> <节点 ID> [提交时钟纳秒]", file=sys.stderr)
         return 2
+    if timing_dir:
+        agent_id = os.environ["TIANSHU_AGENT_ID"]
+        sampled = Path(timing_dir, f"{agent_id}.queue")
+        try:
+            with sampled.open("x", encoding="utf-8") as stream:
+                stream.write(str(entered - int(argv[2])))
+        except FileExistsError:
+            if not sampled.is_file():
+                raise
     w = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     node = next(n for n in w["nodes"] if n["id"] == argv[1])
     me = tianshu.connect().self()
@@ -157,7 +168,10 @@ def main(argv=None) -> int:
         log.append(
             {"step": i, "llm_ms": round((t1 - t0) * 1000, 1), "tool_ms": round((time.monotonic() - t1) * 1000, 1)}
         )
-    me.exit(result=json.dumps({"node": node["id"], "steps": log}, ensure_ascii=False))
+    result = json.dumps({"node": node["id"], "steps": log}, ensure_ascii=False)
+    if timing_dir:
+        Path(timing_dir, f"{agent_id}.json").write_text(result, encoding="utf-8")
+    me.exit(result=result)
     return 0
 
 

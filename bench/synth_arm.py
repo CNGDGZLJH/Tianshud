@@ -19,6 +19,8 @@ from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
+from e1_timing import collect_timings
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from scx_policy import decode_policy, loader_args  # noqa: E402
@@ -123,6 +125,11 @@ def run(args):
     group = Path("/sys/fs/cgroup") / f"tianshu-bench-{suffix}"
     sock = work / "run.sock"
     env = dict(os.environ, TIANSHU_SOCK=str(sock))
+    timing_dir = work / "timings"
+    env.pop("TIANSHU_E1_TIMING_DIR", None)
+    if args.preset == "e1":
+        timing_dir.mkdir()
+        env["TIANSHU_E1_TIMING_DIR"] = str(timing_dir)
     with ExitStack() as stack:
         lock = stack.enter_context(Path("/run/tianshu-synth-bench.lock").open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -228,6 +235,8 @@ def run(args):
         )
         if (args.scx_params is not None or args.scx_loader is not None) and int(row["success"]) == 1:
             row["p95_latency_ms"] = agent_p95(work / "data" / "tianshu.db", int(row["n_done"]))
+        if args.preset == "e1":
+            row.update(collect_timings(work / "data" / "tianshu.db", timing_dir, int(row["n_done"])))
         return row
 
 

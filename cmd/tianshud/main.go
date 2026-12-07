@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -55,6 +55,14 @@ func main() {
 }
 
 func run(cfgPath string, inputs []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runContext(ctx, cfgPath, inputs)
+}
+
+func runContext(parent context.Context, cfgPath string, inputs []string) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
@@ -92,7 +100,10 @@ func run(cfgPath string, inputs []string) error {
 	}
 	_ = supervisor.New(lc, st, 3, time.Minute) // 钩子已接管 lc.OnFailed
 
-	capR := sched.Resources{CPU: float64(runtime.NumCPU()), Mem: 1e15, LLM: 1e9, KV: 1e9, VM: 1e9}
+	capR, err := admissionCapacity(cfg.Capacity)
+	if err != nil {
+		return err
+	}
 	if exp := cfg.Experiment; exp != nil && exp.MemoryMiB > 0 {
 		limit := exp.MemoryMiB << 20
 		if err := os.WriteFile(filepath.Join(cgm.Root, "memory.max"), []byte(fmt.Sprint(limit)), 0o644); err != nil {
@@ -109,7 +120,11 @@ func run(cfgPath string, inputs []string) error {
 		weight = experimentWeight
 	}
 	onStart := taskStarter(lc, func(id, agent string) { sc.SetAgent(id, agent) },
-		func(id string, d time.Duration) { _ = sc.Complete(id, d, 0) },
+		func(id string, d time.Duration, peak int64) {
+			if err := sc.Complete(id, d, peak); err != nil {
+				slog.Error("任务完成落盘失败", "task", id, "err", err)
+			}
+		},
 		func(id string) { _ = sc.Fail(id) }, weight)
 	sc = sched.New(capR, onStart)
 	if cfg.Experiment != nil && cfg.Experiment.Order == "fifo" {
@@ -120,6 +135,13 @@ func run(cfgPath string, inputs []string) error {
 		return fmt.Errorf("恢复任务表: %w", err)
 	}
 	sc.Restore(tasks, st.PutTask)
+	if cfg.Experiment == nil {
+		estimates, err := st.LoadRoleEstimates()
+		if err != nil {
+			return err
+		}
+		sc.UseRoleEstimates(estimates, st.PutTaskCompletion)
+	}
 
 	// Enforcer：把调度类别落到内核（4.7）。sched_ext 需要先 `make scx` 并
 	// `sudo bin/scx_tianshu` 把策略挂上；没挂上就回退到 cgroup 权重，保证
@@ -187,7 +209,7 @@ func run(cfgPath string, inputs []string) error {
 			var err error
 			remaining := time.Until(a.Created.Add(limit))
 			if (a.State == acb.Exited && a.ExitReason == "done") || (a.State != acb.Exited && waitTerminal(lc, a.ID, remaining) == acb.Exited) {
-				err = sc.Complete(t.ID, time.Since(a.Created), 0)
+				err = sc.Complete(t.ID, time.Since(a.Created), taskMemoryPeak(lc, a.ID))
 			} else {
 				err = sc.Fail(t.ID)
 			}
@@ -251,32 +273,37 @@ func run(cfgPath string, inputs []string) error {
 	}
 	srv.LLM = &api.LLMService{Gateway: gw, Ctx: toolService.Results, SummaryBackend: cfg.Context.SummaryBackend}
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	// 退出时停止采样协程，再关闭其使用的存储。
+	workers := make(chan struct{})
+	defer func() { cancel(); <-workers }()
 	go func() {
-		<-stop
-		slog.Info("收到退出信号，关闭监听（Agent 子进程继续运行，重启后收养）")
+		<-ctx.Done()
 		_ = l.Close()
 	}()
-
-	// 主循环：1s tick 刷新用量 + PSI 反馈 + 准入。
 	go func() {
+		defer close(workers)
 		tk := time.NewTicker(time.Second)
-		for range tk.C {
-			lc.RefreshAll()
-			fb.syncClasses()
-			if cfg.Experiment == nil || cfg.Experiment.Admission {
-				fb.step()
-			}
-			for _, id := range sc.Admit() {
-				slog.Info("sched: task admitted", "task", id)
+		defer tk.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+				lc.RefreshAll()
+				fb.syncClasses()
+				if cfg.Experiment == nil || cfg.Experiment.Admission {
+					fb.step()
+				}
+				for _, id := range sc.Admit() {
+					slog.Info("sched: task admitted", "task", id)
+				}
 			}
 		}
 	}()
 
 	slog.Info("tianshud 已启动", "version", version.Version, "socket", cfg.Socket,
 		"enforcer", enf.Name(), "enforcer_requested", cfg.Enforcer, "cap_cpu", capR.CPU, "cgroup", cgm.Root)
-	if err := api.Serve(l, srv.Handler()); err != nil {
+	if err := api.Serve(l, srv.Handler()); err != nil && (ctx.Err() == nil || !errors.Is(err, net.ErrClosed)) {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
@@ -284,7 +311,7 @@ func run(cfgPath string, inputs []string) error {
 
 // taskStarter 将真实程序放进任务对应的 Agent。旧请求省略 program 时继续按 est 模拟。
 func taskStarter(lc *lifecycle.Manager, bind func(string, string),
-	complete func(id string, d time.Duration), fail func(id string), weights ...func(*sched.Task) int) sched.OnStart {
+	complete func(id string, d time.Duration, peak int64), fail func(id string), weights ...func(*sched.Task) int) sched.OnStart {
 	return func(t *sched.Task) {
 		argv := t.Program
 		if len(argv) == 0 {
@@ -310,7 +337,7 @@ func taskStarter(lc *lifecycle.Manager, bind func(string, string),
 			elapsed := time.Since(started)
 			switch st {
 			case acb.Exited:
-				complete(taskID, elapsed)
+				complete(taskID, elapsed, taskMemoryPeak(lc, agentID))
 			default:
 				fail(taskID)
 			}
@@ -344,4 +371,13 @@ func waitTerminal(lc *lifecycle.Manager, id string, max time.Duration) acb.State
 		}
 	}
 	return acb.Failed
+}
+
+func taskMemoryPeak(lc *lifecycle.Manager, id string) int64 {
+	a, err := lc.Get(id)
+	if err != nil {
+		slog.Warn("读取任务峰值内存失败", "agent", id, "err", err)
+		return 0
+	}
+	return a.Usage.MemPeak
 }

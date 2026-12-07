@@ -125,6 +125,24 @@ def test_end_to_end_respects_deps(daemon, tmp_path):
             assert first[(dep["id"], "EXITED")] < first[(me["id"], "READY")]
 
 
+def test_e1_records_queue_and_step_timings(daemon, tmp_path, monkeypatch):
+    sock, _ = daemon
+    timings = tmp_path / "timings"
+    timings.mkdir()
+    monkeypatch.setenv("TIANSHU_E1_TIMING_DIR", str(timings))
+    assert run_once(sock, tmp_path)["n_done"] == "10"
+    traces = list(timings.glob("*.json"))
+    assert len(traces) == 10
+    expected = {node["id"]: len(node["steps"]) for node in gen.generate(SMOKE, 5)["nodes"]}
+    actual = {}
+    for path in traces:
+        trace = json.loads(path.read_text(encoding="utf-8"))
+        actual[trace["node"]] = len(trace["steps"])
+        assert int(path.with_suffix(".queue").read_text(encoding="utf-8")) >= 0
+        assert all(step["llm_ms"] >= 0 and step["tool_ms"] >= 0 for step in trace["steps"])
+    assert actual == expected
+
+
 def test_reproducible_tokens(daemon, tmp_path):
     """同一个种子跑两遍，发给模型的 token 数一样（命中数受第一遍的缓存影响，不比）。"""
     sock, _ = daemon
