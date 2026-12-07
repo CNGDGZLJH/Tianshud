@@ -45,3 +45,4 @@ configs/local*.yaml
 .idea/
 *.swp
 .DS_Store
+bpf/build/

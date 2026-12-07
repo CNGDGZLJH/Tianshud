@@ -84,6 +84,8 @@ cmd_start() {
   [[ -f $LOG ]] && mv "$LOG" "$LOG.prev"
   echo "GPU $gpu：空闲 ${free}/${total} MiB，--gpu-memory-utilization $util"
   # shellcheck disable=SC2086  # VLLM_EXTRA 需要按空格拆成多个参数
+  # --enable-prompt-tokens-details 让 usage 带 prompt_tokens_details.cached_tokens（网关和 B0 都按它记命中）；
+  # vLLM 0.8.5 的 V1 引擎还不填这个数（12.03 实测为空，0.9 起才有），在那之前命中数从 /metrics 取（bench/vllm_metrics.py）
   # 用 python -m 而不是 bin/vllm：环境整体搬过目录，bin/vllm 的 shebang 还指向旧路径
   PATH=$VLLM_ENV/bin:$PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$gpu \
     setsid nohup "$VLLM_ENV/bin/python" -m vllm.entrypoints.cli.main serve "$VLLM_MODEL" \
@@ -92,6 +94,7 @@ cmd_start() {
     --gpu-memory-utilization "$util" \
     --max-model-len "$VLLM_MAX_LEN" \
     --enable-prefix-caching \
+    --enable-prompt-tokens-details \
     "${tool_args[@]}" \
     $VLLM_EXTRA \
     >"$LOG" 2>&1 </dev/null &

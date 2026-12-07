@@ -108,18 +108,6 @@ class Daemon:
         self.client = tianshu.Client(SOCK, agent_id="")
         return self
 
-    def restart(self, tool_inputs: list[str]) -> None:
-        """只重启 tianshud（同一个数据目录），带上新的 -tool-input；Agent 进程留着，由恢复流程接管。"""
-        stop(self.daemon)
-        self.tool_inputs = tool_inputs
-        Path(SOCK).unlink(missing_ok=True)
-        argv = ["bin/tianshud", "-config", str(self.work / "tianshud.yaml")]
-        for ti in self.tool_inputs:
-            argv += ["-tool-input", ti]
-        log = open(self.work / "tianshud.log", "a")
-        self.daemon = subprocess.Popen(argv, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)
-        wait_for(lambda: Path(SOCK).exists(), 15, "重启的 tianshud")
-
     def __exit__(self, *exc) -> None:
         stop(self.daemon)
         stop(self.mock)
@@ -148,7 +136,7 @@ class Daemon:
             time.sleep(0.3)
 
     def wait_agent(self, out: Path, result: str, agent: str, timeout: float = 300) -> str:
-        """重启以后调度器里的任务没了（任务表只在内存里），改等 Agent 写出结果，再读它的 ACB 状态。"""
+        """等 Agent 写出结果，再读它的 ACB 状态（终态以 ACB 为准）。"""
         wait_for(lambda: (out / f"{result}.json").exists() or bool(errors(out)), timeout, f"{agent} 的结果")
         end = time.monotonic() + 15
         while True:
@@ -258,20 +246,24 @@ def check1_2(base: Path) -> tuple[dict, dict]:
     )
 
 
-def handoff(d: Daemon, out: Path, assignment: str) -> str:
-    """等 Agent 报到，带着给它的输入重启 tianshud，再放行；返回 Agent ID。"""
-    wait_for(lambda: bool(list(out.glob("waiting-*"))), 60, "Agent 报到")
-    agent = next(out.glob("waiting-*")).name.removeprefix("waiting-")
-    d.restart([f"{agent}:{assignment}"])
-    (out / "go").touch()
-    return agent
+def task_agent(d: Daemon, tid: str) -> str:
+    """等任务派生出 Agent，返回它的 ID。只读输入就在任务工作目录里，不用再分配（#8）。"""
+    got: dict = {}
+
+    def ready() -> bool:
+        got.update(d.client.request("GET", f"/v1/tasks/{tid}"))
+        return bool(got.get("agent_id"))
+
+    wait_for(ready, 60, "任务派生 Agent")
+    return got["agent_id"]
 
 
 def check3(base: Path) -> dict:
     out = base / "swap"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    log = out / "test.log"
+    log = out / "logs" / "test.log"  # 工作目录下的 logs/test.log，Agent 以这个逻辑路径读
+    log.parent.mkdir()
     lines, size, i = [], 0, 0
     while size < 50 * 1024:
         i += 1
@@ -281,7 +273,7 @@ def check3(base: Path) -> dict:
     log.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with Daemon(base / "daemon-swap", {"layout": "stable", "swap_out": True, "compress": "off"}) as d:
         tid = d.submit("swap", "swap", out)
-        agent = handoff(d, out, f"logs/test.log={log}")
+        agent = task_agent(d, tid)
         state = d.wait_agent(out, "swap", agent)
         task = d.wait_task(tid, timeout=15)
         recovered = d.client.request("GET", f"/v1/agents/{agent}")
@@ -318,12 +310,13 @@ def check4(base: Path) -> dict:
     out = base / "budget"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    step = out / "step.txt"
+    step = out / "logs" / "step.txt"
+    step.parent.mkdir()
     step.write_text("\n".join(f"row {i:03d}: value={i * 7 % 101} status=ok" for i in range(130)) + "\n")
     ctx = {"layout": "stable", "swap_out": True, "compress": "swap-drop", "budget": 8000}
     with Daemon(base / "daemon-budget", ctx) as d:
         tid = d.submit("budget", "budget", out)
-        agent = handoff(d, out, f"logs/step.txt={step}")
+        agent = task_agent(d, tid)
         state = d.wait_agent(out, "budget", agent)
         task = d.wait_task(tid, timeout=15)
         recovered = d.client.request("GET", f"/v1/agents/{agent}")

@@ -161,6 +161,7 @@ func NewWithLanes(def string, maxTokens int64, events *obs.Hub, lanes ...LaneCon
 // 密钥按 api_key_env 从环境变量读；变量没设时后端照样建，调用时返回错误，不影响 tianshud 启动。
 func New(cfg config.GatewayConfig, events *obs.Hub) (*Gateway, error) {
 	lanes := make([]LaneConfig, 0, len(cfg.Backends))
+	raw := make(map[string]Backend, len(cfg.Backends))
 	for _, b := range cfg.Backends {
 		if b.Name == "" || b.BaseURL == "" {
 			return nil, fmt.Errorf("gateway: 后端配置缺 name 或 base_url：%+v", b)
@@ -174,6 +175,19 @@ func New(cfg config.GatewayConfig, events *obs.Hub) (*Gateway, error) {
 				be.(*OpenAIBackend).APIKey = key
 			}
 		}
+		raw[b.Name] = be
+	}
+	for _, b := range cfg.Backends {
+		// 5.4 节：重试、熔断、转备用。备用后端用它的原始实现，不再套一层，免得互相转来转去
+		r := &Resilient{Backend: raw[b.Name], Retries: b.Retries, Cooldown: time.Duration(b.BreakerS) * time.Second}
+		if b.Fallback != "" {
+			fb, ok := raw[b.Fallback]
+			if !ok || b.Fallback == b.Name {
+				return nil, fmt.Errorf("gateway: 后端 %s 的 fallback %q 不是另一个已配置的后端", b.Name, b.Fallback)
+			}
+			r.Fallback = fb
+		}
+		var be Backend = r
 		lc := LaneConfig{Backend: be, MaxInflight: b.MaxInflight, TokensPerMin: b.TokensPerMin,
 			AffinityWindow: b.AffinityWindow, Group: b.Group}
 		if b.KVCapacityTokens > 0 {

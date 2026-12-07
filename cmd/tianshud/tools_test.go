@@ -71,11 +71,30 @@ func TestScenarioReadTools(t *testing.T) {
 	if err != nil || string(list.Stdout) != "src/\n" {
 		t.Fatalf("目录结果 %q, %v", list.Stdout, err)
 	}
+	// 运行时派生、没有 -tool-input 分配的 Agent 从 ACB 里的任务工作目录读（#8）。
+	work := filepath.Join(cfg.DataDir, "work")
+	if err := os.MkdirAll(filepath.Join(work, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "src", "w.py"), []byte("def g():\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutACB(&acb.ACB{ID: "w", State: acb.Ready, Workdir: work}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := run(ctx, "w", "planner", "list_dir", map[string]any{"path": "src"}); err != nil || string(list.Stdout) != "w.py\n" {
+		t.Fatalf("工作目录的目录结果 %q, %v", list.Stdout, err)
+	}
 	for _, tc := range []struct {
 		agent, role, tool string
 		args              map[string]any
 	}{
 		{"other", "planner", "list_dir", nil}, {"a", "reviewer", "list_dir", nil},
+		{"w", "planner", "read_file", map[string]any{"path": "../source"}},
+		{"w", "planner", "read_file", map[string]any{"path": "src/none.py"}},
 		{"a", "planner", "grep", map[string]any{"pattern": "f", "path": "../"}},
 		{"a", "tester", "git_push", nil}, {"a", "planner", "bash", nil},
 	} {
@@ -87,6 +106,10 @@ func TestScenarioReadTools(t *testing.T) {
 		res, err := run(ctx, "a", "planner", "grep", map[string]any{"pattern": "def f"})
 		if err != nil || string(res.Stdout) != "src/lib.py:2:def f():\n" {
 			t.Fatalf("搜索结果 %q, %v", res.Stdout, err)
+		}
+		res, err = run(ctx, "w", "planner", "read_file", map[string]any{"path": "src/w.py"})
+		if err != nil || string(res.Stdout) != "def g():\n" {
+			t.Fatalf("工作目录读取结果 %q, %v", res.Stdout, err)
 		}
 	}
 }

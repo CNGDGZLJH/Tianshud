@@ -31,6 +31,7 @@ type Spec struct {
 	Cgroup  string        `json:"cgroup"`  // 放进哪个 cgroup（相对 cgroup.Root），空表示不放
 	Policy  string        `json:"policy"`  // 能力表名字，翻译成 Landlock/seccomp/网络规则
 	Timeout time.Duration `json:"timeout"` // 0 表示不限
+	Hide    []string      `json:"-"`       // 工作目录顶层要盖住的名字，由工具构造函数按能力表 fs.never 填写
 }
 
 // Result 是执行结果。
@@ -41,6 +42,8 @@ type Result struct {
 	Stderr      []byte        `json:"stderr"`
 	Duration    time.Duration `json:"duration"`
 	TimedOut    bool          `json:"timed_out"`
+	OOMKills    int64         `json:"oom_kills"`   // 工具 cgroup 里发生的 OOM 次数
+	RolledBack  bool          `json:"rolled_back"` // 执行后判定为破坏性操作，已回滚到执行前快照
 }
 
 // Runner 在沙箱里执行命令。

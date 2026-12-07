@@ -2,8 +2,8 @@
 
 用法：adapters_agent.py <langgraph|autogen> <输出目录>
 
-先报到、等 runner 带着 -tool-input 重启 tianshud 后放行（同 ch6_agent.py 的 wait_go），
-然后经适配器的 tianshu_tools() 依次调 list_dir、read_file、grep，再调一次能力表不允许的 bash，
+只读工具直接读任务工作目录里的小仓库（#8，不用 -tool-input、不重启 tianshud），
+经适配器的 tianshu_tools() 依次调 list_dir、read_file、grep，再调一次能力表不允许的 bash，
 把每次的结果和调用后视图里的工具结果段写进 <输出目录>/<模式>.json。
 """
 
@@ -20,7 +20,6 @@ REPO = HERE.parents[2]
 for p in ("sdk/python", "adapters/langgraph", "adapters/autogen", "bench/accept"):
     sys.path.insert(0, str(REPO / p))
 
-from ch6_agent import wait_go  # noqa: E402
 
 import tianshu  # noqa: E402
 
@@ -68,7 +67,6 @@ def main() -> int:
     mode, out = sys.argv[1], Path(sys.argv[2])
     me = tianshu.connect().self()
     try:
-        wait_go(me, out)
         calls = via_langgraph() if mode == "langgraph" else via_autogen()
         view = me.context().view()
         result = {"agent": me.id, "calls": calls, "view": view}

@@ -68,6 +68,11 @@ def _ntok(text: str) -> int:
 
 def _run_tool(me: tianshu.Agent, name: str, args: dict) -> str:
     """执行天枢工具并返回正文；结果段映射进视图，正文记进 _in_view。失败时抛 TianshuError。"""
+    return _run_tool_code(me, name, args)[0]
+
+
+def _run_tool_code(me: tianshu.Agent, name: str, args: dict) -> tuple[str, int]:
+    """同 _run_tool，另外返回命令的退出码（tianshud 回复里的 exit_code，没有时按 0）。"""
     res = me.tool(name, **args)
     handle = res["handle"]
     ctx = me.context()
@@ -75,7 +80,7 @@ def _run_tool(me: tianshu.Agent, name: str, args: dict) -> str:
     text = read_segment(me, handle)
     if text.strip():
         _in_view.setdefault(me.id, set()).add(text)
-    return text
+    return text, int(res.get("exit_code", 0))
 
 
 def _dedup(me_id: str, text: str) -> str:
@@ -279,7 +284,10 @@ class TianshuCodeExecutor(CodeExecutor):
             if cmd is None:
                 return CodeResult(exit_code=1, output="".join(outputs) + f"不支持的代码块语言：{block.language}")
             try:
-                outputs.append(await asyncio.to_thread(_run_tool, me, self._tool, {"cmd": cmd}))
+                text, code = await asyncio.to_thread(_run_tool_code, me, self._tool, {"cmd": cmd})
+                outputs.append(text)
+                if code != 0:
+                    return CodeResult(exit_code=code, output="".join(outputs))
             except TianshuError as e:
                 outputs.append(f"工具 {self._tool} 没有成功（{e.status}）：{e.message}")
                 return CodeResult(exit_code=124 if e.status == 504 else 1, output="".join(outputs))
