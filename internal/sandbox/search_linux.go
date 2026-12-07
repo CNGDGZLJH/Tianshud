@@ -3,9 +3,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 )
@@ -29,7 +28,11 @@ func (r ReadFileRunner) search(ctx context.Context, s Spec) (Result, error) {
 	dir := s.Cmd[1]
 	found := false
 	scanned := 0
-	for _, name := range slices.Sorted(maps.Keys(r.Inputs[s.Agent])) {
+	names, err := r.inputNames(ctx, s)
+	if err != nil {
+		return Result{TimedOut: errors.Is(err, context.DeadlineExceeded)}, err
+	}
+	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return Result{TimedOut: err == context.DeadlineExceeded}, err
 		}

@@ -232,6 +232,13 @@ func run(cfgPath string, inputs []string) error {
 		return err
 	}
 	defer closeTools()
+	bridge, stopBPF, err := startBPF(cfg, st, srv.Events, toolService.Audit.RecordEvent) // 设了 TIANSHU_BPF_PIN 才接 eBPF
+	if err != nil {
+		return err
+	}
+	defer stopBPF()
+	// 任务树（8.7 节）：运行时事件和内核事件按任务、Agent、步骤、工具调用、进程存进 data_dir/trace.db
+	defer openTrace(cfg.DataDir, cgm.Root, st, srv.Events, toolService.Executor, bridge)()
 	// 上下文段和视图落盘在数据目录的 ctx/ 下（6.9 节第 1、2 步），没人引用的段过了宽限期后台回收。
 	ctxm, err := ctxmgr.Open(filepath.Join(cfg.DataDir, "ctx"))
 	if err != nil {

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,9 +18,14 @@ import (
 type WorkspaceRunner struct {
 	Root   string
 	Lookup func(string) (string, error)
+	// CgroupRoot 是 Spec.Cgroup 的相对起点（tianshud 里是 /sys/fs/cgroup/tianshu）；空表示不支持放进 cgroup。
+	CgroupRoot string
 }
 
 func (*WorkspaceRunner) Level() Level { return L1 }
+
+// JoinsCgroup 声明这个执行器会把命令放进 Spec.Cgroup（观测按工具调用认领进程用）。
+func (*WorkspaceRunner) JoinsCgroup() {}
 func (r *WorkspaceRunner) repo(agent string) (string, error) {
 	if r.Lookup == nil || r.Root == "" {
 		return "", ErrInputNotAssigned
@@ -56,6 +62,9 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	}
 	if s.Level != L1 || s.Policy == "" || len(s.Cmd) == 0 {
 		return Result{}, ErrInputNotAssigned
+	}
+	if s.Policy == "analyst" {
+		return runAnalyst(ctx, d, s)
 	}
 	if s.Policy == "tester" && s.Cmd[0] != "test" && s.Cmd[0] != "read_file" {
 		return Result{}, ErrInputNotAssigned
@@ -146,6 +155,14 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	if s.Cgroup != "" && r.CgroupRoot != "" {
+		cg, err := openCgroupDir(r.CgroupRoot, s.Cgroup)
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() { _ = cg.Close() }()
+		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
+	}
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -154,7 +171,15 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{TimedOut: true}, ctx.Err()
 	}
-	if e != nil && (s.Cmd[0] != "grep" || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
+	var exit *exec.ExitError
+	switch {
+	case e == nil:
+	case s.Cmd[0] == "grep" && errors.As(e, &exit) && exit.ExitCode() == 1:
+		// grep 没有匹配，不算失败
+	case (s.Cmd[0] == "test" || s.Cmd[0] == "apply") && errors.As(e, &exit) && exit.ExitCode() > 0:
+		// 测试没过、补丁打不上：输出对模型有用，按非零退出码返回（被信号杀死的仍算执行失败）
+		return Result{ExitCode: exit.ExitCode(), Stdout: out.Bytes()}, nil
+	default:
 		return Result{}, fmt.Errorf("sandbox: workspace %s: %w: %s", s.Cmd[0], e, out.String())
 	}
 	return Result{Stdout: out.Bytes()}, nil
@@ -182,4 +207,16 @@ func validPatch(patch, pkg string) bool {
 		}
 	}
 	return true
+}
+
+// openCgroupDir 打开 root 下的相对 cgroup 目录，给 clone 时直接进组用（不跟符号链接、不许 ..）。
+func openCgroupDir(root, rel string) (*os.File, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("sandbox: cgroup 路径 %q 无效", rel)
+	}
+	f, err := os.OpenFile(filepath.Join(root, rel), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: 打开工具调用的 cgroup: %w", err)
+	}
+	return f, nil
 }

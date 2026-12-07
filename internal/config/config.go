@@ -15,14 +15,18 @@ const DefaultSocket = "/run/tianshu/tianshud.sock"
 
 // Config 是 tianshud 的全部配置。
 type Config struct {
-	M1WorkRoot  string            `yaml:"m1_workroot"`
-	Socket      string            `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
-	DataDir     string            `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
-	PoliciesDir string            `yaml:"policies_dir"` // 能力表目录
-	Enforcer    string            `yaml:"enforcer"`     // noop、cgroup、sched_ext
-	Gateway     GatewayConfig     `yaml:"gateway"`
-	Context     ContextConfig     `yaml:"context"`
-	Experiment  *ExperimentConfig `yaml:"experiment"`
+	M1WorkRoot  string `yaml:"m1_workroot"`
+	Socket      string `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
+	DataDir     string `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
+	PoliciesDir string `yaml:"policies_dir"` // 能力表目录
+	// TaintApproval 打开后，Agent 视图里有不可信段（工具输出、外部内容）时，能力表 taint.approve_if_tainted
+	// 里的工具一律拒绝，等人工审批（8.4 节）。审批入口还没做，这一版是「有污点就拒绝」，默认关。
+	TaintApproval bool              `yaml:"taint_approval"`
+	Enforcer      string            `yaml:"enforcer"` // noop、cgroup、sched_ext
+	Gateway       GatewayConfig     `yaml:"gateway"`
+	Context       ContextConfig     `yaml:"context"`
+	Experiment    *ExperimentConfig `yaml:"experiment"`
+	L3            L3Config          `yaml:"l3"`
 }
 
 // ExperimentConfig 隔离场景三的 cgroup 并配置调度消融。
@@ -31,6 +35,17 @@ type ExperimentConfig struct {
 	Order     string `yaml:"order"`
 	Admission bool   `yaml:"admission"`
 	MemoryMiB int64  `yaml:"memory_mib"`
+}
+
+// L3Config 是 microVM 沙箱和快照池（第 5 章，王浩维护）。firecracker 为空表示不开 L3。
+type L3Config struct {
+	Firecracker   string `yaml:"firecracker"`    // firecracker 二进制的绝对路径
+	Kernel        string `yaml:"kernel"`         // guest 内核 vmlinux 的绝对路径
+	RootFS        string `yaml:"rootfs"`         // make rootfs 做的只读根盘的绝对路径
+	Dir           string `yaml:"dir"`            // 金快照和各 VM 的目录，默认 data_dir/l3；启动时清空其中的 pool 子目录
+	PoolSize      int    `yaml:"pool_size"`      // 池里常备几台已恢复的 VM
+	MemMiB        int    `yaml:"mem_mib"`        // 每台 VM 的内存，默认 256
+	KeepSnapshots int    `yaml:"keep_snapshots"` // 每台 VM 保留的执行前快照个数，默认 3
 }
 
 // ContextConfig 是上下文管理器的配置（第 6 章，安南维护）。做 E2 消融实验时逐项打开。
@@ -62,6 +77,10 @@ type Backend struct {
 	Group            string  `yaml:"group"`              // 同组的后端是同一模型的几个实例，按前缀指纹选实例
 	KVCapacityTokens int64   `yaml:"kv_capacity_tokens"` // KV cache 容量（token），0 不做 KV 准入
 	KVRatio          float64 `yaml:"kv_ratio"`           // KV 占用上限，默认 0.9
+	// 出错处理（规划书 5.4 节）：429、5xx、超时按指数退避重试，用尽后熔断这个后端，熔断期间转给 fallback
+	Retries  int    `yaml:"retries"`   // 重试次数，0 取默认 3，-1 不重试
+	BreakerS int    `yaml:"breaker_s"` // 熔断秒数，0 取默认 30
+	Fallback string `yaml:"fallback"`  // 备用后端的名字，空表示不切换
 }
 
 // Load 读配置文件并填默认值。

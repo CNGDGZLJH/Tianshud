@@ -5,6 +5,16 @@ owner: 王浩
 scenario: swe, synth
 hypothesis: "故障注入下天枢的任务成功率高于 B0，故障不扩散"
 metrics: [success, recovery_s, blast_radius]
-runner: null
-grid: {}
+runner:
+  # 一次运行：起独立的模拟服务和 tianshud，跑一份场景三 e4 预设的负载（30 个 Agent），输出一行 CSV。
+  # --timeout 180：hang 故障睡 600 秒，现在没有心跳超时，等多久都等不到，180 秒足够其余节点跑完
+  cmd: [.venv/bin/python, bench/e4.py, --fault-prob, "{fault_prob}", --config, "{config}",
+        --seed, "{seed}", --run, "{run}", --timeout, "180", --header]
+  timeout_s: 1800
+# 规划书表 9.1：故障概率 0、5%、10%、20%。B0 对比还没做（场景三没有 B0 版本）
+grid:
+  p0: {fault_prob: 0}
+  p5: {fault_prob: 0.05}
+  p10: {fault_prob: 0.1}
+  p20: {fault_prob: 0.2}
 seeds: [1, 2, 3, 4, 5]

@@ -4,6 +4,9 @@
 socket: /run/tianshu/tianshud.sock
 data_dir: run/data
 policies_dir: policies
+# 污点审批（8.4 节，P2 简化版）：打开后视图里有不可信段时，能力表 taint.approve_if_tainted 里的工具一律拒绝。
+# 工具输出都算不可信，打开后 coder 读过文件就不能再 bash，只用于攻防演示，默认关。
+taint_approval: false
 enforcer: sched_ext          # noop、cgroup、sched_ext
 
 context:                  # 上下文管理器（第 6 章）
@@ -36,3 +39,13 @@ gateway:
       api_key_env: DEEPSEEK_API_KEY   # 密钥只放环境变量，不写进仓库
       max_inflight: 8
       affinity_window: 1
+
+# L3 microVM 沙箱与快照池（第 5 章，王浩维护）。默认不开；在有 /dev/kvm 的 Linux 上打开后，
+# 能力表里列为 L3 的工具（coder 的 bash）在 microVM 里执行。资产见 internal/sandbox/README.md，根盘用 make rootfs 做。
+# l3:
+#   firecracker: /root/.local/share/tianshu/firecracker-v1.18.0/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64
+#   kernel: /root/.local/share/tianshu/firecracker-v1.18.0/vmlinux-6.1.155
+#   rootfs: /root/.local/share/tianshu/rootfs.ext4
+#   pool_size: 4          # 池里常备几台已从金快照恢复的 VM
+#   mem_mib: 256
+#   keep_snapshots: 3     # 每台 VM 保留的执行前快照个数（每个是完整内存文件）

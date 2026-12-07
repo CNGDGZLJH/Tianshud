@@ -142,7 +142,7 @@ func (b *OpenAIBackend) Chat(ctx context.Context, req ChatRequest) (*ChatRespons
 		return nil, fmt.Errorf("gateway: 读后端 %s 的回复: %w", b.BackendName, err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("gateway: 后端 %s 返回 %d: %.200s", b.BackendName, resp.StatusCode, data)
+		return nil, &HTTPError{Backend: b.BackendName, Status: resp.StatusCode, Body: string(data)}
 	}
 	var out ChatResponse
 	if err := json.Unmarshal(data, &out); err != nil {

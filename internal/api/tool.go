@@ -92,6 +92,8 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := t.Executor.RunTool(r.Context(), id, a.Role, req.Name, req.Args)
 	switch {
+	case errors.Is(err, policy.ErrApprovalRequired):
+		t.replyError(w, id, a.Role, req.Name, 403, "approval_required", "上下文里有不可信内容，此工具需要人工审批（审批入口未开放，已拒绝）")
 	case errors.Is(err, policy.ErrToolDenied):
 		t.replyError(w, id, a.Role, req.Name, 403, "denied", err.Error())
 	case errors.Is(err, sandbox.ErrInputNotAssigned):
@@ -102,15 +104,26 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		t.replyError(w, id, a.Role, req.Name, 503, "unavailable", "所需的工具执行器未就绪")
 	case res.TimedOut:
 		t.replyError(w, id, a.Role, req.Name, 504, "timeout", "工具执行超时")
-	case err != nil || res.ExitCode != 0:
+	case err != nil:
 		t.replyError(w, id, a.Role, req.Name, 500, "error", "工具执行失败")
+	case res.ExitCode != 0:
+		// 命令跑完但退出码非零（测试没过、补丁打不上）：输出照样存段、返回句柄，
+		// 调用方按 exit_code 判断成败，失败日志可以用句柄交给别的 Agent。
+		if t.record(w, id, a.Role, req.Name, "nonzero", fmt.Sprintf("退出码 %d", res.ExitCode)) {
+			t.replyResult(w, id, req.Name, string(res.Stdout)+string(res.Stderr), res.ExitCode)
+		}
 	default:
 		if t.record(w, id, a.Role, req.Name, "ok", "") {
-			// 超过 2000 token 的输出换出，句柄是存根（6.5 节）；段归调用方所有，带 Taint
-			handle, swapped := t.Results.PutToolResult(id, req.Name, string(res.Stdout))
-			writeJSON(w, http.StatusOK, map[string]any{"handle": handle, "swapped": swapped})
+			t.replyResult(w, id, req.Name, string(res.Stdout), 0)
 		}
 	}
+}
+
+// replyResult 把工具输出存成段并返回句柄。超过 2000 token 的输出换出，句柄是存根（6.5 节）；
+// 段归调用方所有，带 Taint。
+func (t *ToolService) replyResult(w http.ResponseWriter, agent, tool, output string, exitCode int) {
+	handle, swapped := t.Results.PutToolResult(agent, tool, output)
+	writeJSON(w, http.StatusOK, map[string]any{"handle": handle, "swapped": swapped, "exit_code": exitCode})
 }
 
 // ctxRead 是内置工具 ctx_read（6.5 节）：{"id": 段 ID, "start": 起始行, "end": 结束行} → 读到的几行存成工具结果段。
@@ -152,4 +165,14 @@ func (t *ToolService) record(w http.ResponseWriter, agent, role, tool, outcome, 
 		return false
 	}
 	return true
+}
+
+// ViewTainted 报告 Agent 当前视图里有没有不可信段（工具输出、外部内容；换出的存根沿用原段的标记）。
+func (t *ToolService) ViewTainted(agent string) bool {
+	for _, id := range t.Results.ViewOf(agent).Refs {
+		if seg, ok := t.Results.Get(id); ok && seg.Taint {
+			return true
+		}
+	}
+	return false
 }

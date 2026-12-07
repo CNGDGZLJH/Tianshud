@@ -17,9 +17,12 @@ var ErrInputNotAssigned = errors.New("sandbox: 未分配此输入文件")
 // ReadFileRunner 只支持 read_file。服务端按已验证的 Agent 分配文件：
 // 键是能力表检查过的逻辑路径，值必须是该路径的可信只读输入，不能由请求方提供。
 // 调用期间映射只读，文件由分配方保持打开，不在运行时按名称重新查找。
+// 没有分配表的 Agent 改从 Workdir 返回的任务工作目录读取（见 workdir_inputs_linux.go）。
 type ReadFileRunner struct {
 	Inputs  map[string]map[string]*os.File
 	CanRead func(role, name string) bool
+	// Workdir 由服务端按已验证的 Agent 身份返回 ACB 里的任务工作目录；为空表示只用分配表。
+	Workdir func(agent string) (string, error)
 }
 
 func (ReadFileRunner) Level() Level { return L1 }
@@ -34,7 +37,15 @@ func (r ReadFileRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	}
 	f := r.Inputs[s.Agent][s.Cmd[1]]
 	if f == nil {
-		return Result{}, ErrInputNotAssigned
+		if r.Inputs[s.Agent] != nil || r.Workdir == nil {
+			return Result{}, ErrInputNotAssigned
+		}
+		wf, err := r.workdirInput(s.Agent, s.Cmd[1])
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() { _ = wf.Close() }()
+		f = wf
 	}
 	info, err := f.Stat()
 	if err != nil {

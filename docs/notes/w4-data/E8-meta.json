@@ -1,0 +1,82 @@
+{
+  "experiment": {
+    "id": "E8",
+    "title": "扩展性",
+    "owner": "刘金河",
+    "scenario": "synth",
+    "hypothesis": "N 从 10 到 200 时吞吐随之增长，tianshud 自身开销可控",
+    "metrics": [
+      "throughput",
+      "cpu_pct",
+      "rss_mb"
+    ],
+    "runner": {
+      "cmd": [
+        "python3",
+        "bench/synth_arm.py",
+        "--preset",
+        "{preset}",
+        "--order",
+        "critical_path",
+        "--admission",
+        "on",
+        "--enforcer",
+        "cgroup",
+        "--memory-mib",
+        "0",
+        "--n-agents",
+        "{n_agents}",
+        "--seed",
+        "{seed}"
+      ],
+      "timeout_s": 420
+    },
+    "grid": {
+      "n10": {
+        "preset": "e8",
+        "n_agents": 10
+      },
+      "n50": {
+        "preset": "e8",
+        "n_agents": 50
+      },
+      "n100": {
+        "preset": "e8",
+        "n_agents": 100
+      },
+      "n200": {
+        "preset": "e8",
+        "n_agents": 200
+      }
+    },
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "fc8a0ef85834adc8ce67fb4a9ee65597939e5485",
+    "git_dirty": true,
+    "kernel": "6.18.48-schedx2",
+    "os": "openEuler 26.09",
+    "machine": "x86_64",
+    "cpu_model": "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz",
+    "cpu_count": 8,
+    "mem_gb": 14.9,
+    "cpu_governor": "performance",
+    "python": "3.11.13",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-04T11:02:46"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--exp",
+    "E8",
+    "--date",
+    "2026-12-04-110246-formal"
+  ]
+}

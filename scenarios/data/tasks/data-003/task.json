@@ -1,0 +1,49 @@
+{
+  "id": "data-003",
+  "dataset": "penguins",
+  "question": "雄性和雌性企鹅的体重差异有多大？",
+  "subquestions": [
+    "全部企鹅中雄性、雌性的平均体重（克）各是多少？",
+    "每个物种里雄性比雌性平均重多少克？",
+    "性别缺失（NA）的记录有多少条？",
+    "体重最重的那只企鹅是什么物种、性别，体重多少克？"
+  ],
+  "expected": [
+    {
+      "sub": 1,
+      "label": "male 平均体重（克）",
+      "value": 4545.68
+    },
+    {
+      "sub": 1,
+      "label": "female 平均体重（克）",
+      "value": 3862.27
+    },
+    {
+      "sub": 2,
+      "label": "Adelie 雄性比雌性重（克）",
+      "value": 674.66
+    },
+    {
+      "sub": 2,
+      "label": "Chinstrap 雄性比雌性重（克）",
+      "value": 411.76
+    },
+    {
+      "sub": 2,
+      "label": "Gentoo 雄性比雌性重（克）",
+      "value": 805.09
+    },
+    {
+      "sub": 3,
+      "label": "性别缺失的记录数",
+      "value": 11.0
+    },
+    {
+      "sub": 4,
+      "label": "最重的是 Gentoo male，体重（克）",
+      "value": 6300.0
+    }
+  ],
+  "timeout_s": 600
+}
