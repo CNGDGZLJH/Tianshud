@@ -10,7 +10,7 @@ MOCK_PORT ?= 8900
 SOCK    ?= /run/tianshu/tianshud.sock
 WEB_PORT ?= 8088
 
-.PHONY: help setup build bpf scx test gotest pytest itest closeout check fmt fmt-check vet lint run mock web bench plots rootfs clean
+.PHONY: help setup build bpf scx test gotest pytest itest closeout check fmt fmt-check vet lint run mock web bench plots paper rootfs clean
 
 help:  ## 列出全部目标
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -102,6 +102,9 @@ bench:  ## 跑第 9 章的实验、汇总、出图：make bench，make bench EXP
 plots:  ## 只重新汇总结果、画图（不跑实验）
 	$(PY) bench/collect.py
 	$(PY) bench/plots/make_all.py
+
+paper:  ## 把各章合成 PDF：docs/paper/天枢设计文档.pdf（要 typst，不进 Git）；COMMIT=1 在封面写提交号（内部版）
+	$(PY) docs/paper/build.py $(if $(COMMIT),--with-commit)
 
 rootfs:  ## 构建 microVM 的只读根盘 run/rootfs.ext4（openEuler 上用 dnf，要 sudo；内核用 Firecracker CI 的 vmlinux，见 internal/sandbox/README.md）
 	sudo scripts/make-rootfs.sh run/rootfs.ext4
