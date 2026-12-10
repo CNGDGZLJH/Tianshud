@@ -562,6 +562,22 @@ func (m *Manager) AddLLMUsage(id string, prompt, cached, output int64) error {
 	return nil
 }
 
+// AddToolCall 给 Agent 的工具调用次数加一（Usage.ToolCalls）。工具调用接口每收到一个合法的请求记一次，
+// 被能力表拒绝的也算（和观测面板的口径一致）。12.10 之前这个字段没有人写，面板上一直是 0。
+func (m *Manager) AddToolCall(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.acbs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	a.Usage.ToolCalls++
+	if err := m.store.PutACB(a); err != nil {
+		return fmt.Errorf("lifecycle: 记工具调用 %s: %w", id, err)
+	}
+	return nil
+}
+
 // RefreshAll 对全部非终态 Agent 调 UpdateUsage。
 func (m *Manager) RefreshAll() {
 	m.mu.Lock()
