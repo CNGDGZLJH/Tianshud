@@ -42,7 +42,7 @@ flowchart LR
     F -- 类别、冻结 --> E
     E -- 路线二 --> S
     E -- 路线三 --> C
-    C -. memory.pressure .-> F
+    C -.->|memory.pressure| F
 ```
 
 **图 4.1 两级调度。** 实线是决策的流向，虚线是内核反馈回来的内存压力。
