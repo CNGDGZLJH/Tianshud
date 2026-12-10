@@ -18,6 +18,7 @@ import (
 type Store struct{ db *sql.DB }
 
 const schema = `
+CREATE TABLE IF NOT EXISTS role_estimates (role TEXT PRIMARY KEY, seconds REAL NOT NULL, memory_bytes REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS acb (
 	id      TEXT PRIMARY KEY,

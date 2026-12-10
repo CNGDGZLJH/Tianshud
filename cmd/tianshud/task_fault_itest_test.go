@@ -36,7 +36,7 @@ func TestTaskTimeoutReapsAgent(t *testing.T) {
 	lc := lifecycle.NewManager(st, cg)
 	id := ""
 	result := make(chan string, 1)
-	start := taskStarter(lc, func(_, a string) { id = a }, func(string, time.Duration) { result <- "done" }, func(string) { result <- "failed" })
+	start := taskStarter(lc, func(_, a string) { id = a }, func(string, time.Duration, int64) { result <- "done" }, func(string) { result <- "failed" })
 	start(&sched.Task{ID: "hang", Program: []string{"sleep", "60"}, Demand: sched.Resources{Mem: 64 << 20}, TimeoutS: 1})
 	if id == "" {
 		t.Fatal("未创建任务 Agent")

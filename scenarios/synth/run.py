@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -55,6 +56,9 @@ def submit(client: tianshu.Client, w: dict, wl_path: Path, run_id: str, workdir:
     ids = {}
     for n in w["nodes"]:
         tid = f"{run_id}-{n['id']}"
+        program = [sys.executable, str(HERE / "agent.py"), str(wl_path), n["id"]]
+        if os.environ.get("TIANSHU_E1_TIMING_DIR"):
+            program.append(str(time.monotonic_ns()))
         client.request(
             "POST",
             "/v1/tasks",
@@ -65,7 +69,7 @@ def submit(client: tianshu.Client, w: dict, wl_path: Path, run_id: str, workdir:
                 "deps": [ids[d] for d in n["deps"]],
                 "est": n["est"],
                 "demand": n["demand"],
-                "program": [sys.executable, str(HERE / "agent.py"), str(wl_path), n["id"]],
+                "program": program,
                 "workdir": str(workdir),
             },
         )

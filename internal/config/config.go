@@ -15,18 +15,28 @@ const DefaultSocket = "/run/tianshu/tianshud.sock"
 
 // Config 是 tianshud 的全部配置。
 type Config struct {
-	M1WorkRoot  string `yaml:"m1_workroot"`
-	Socket      string `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
-	DataDir     string `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
-	PoliciesDir string `yaml:"policies_dir"` // 能力表目录
+	M1WorkRoot  string            `yaml:"m1_workroot"`
+	Socket      string            `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
+	DataDir     string            `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
+	PoliciesDir string            `yaml:"policies_dir"` // 能力表目录
+	Enforcer    string            `yaml:"enforcer"`     // noop、cgroup、sched_ext
+	Gateway     GatewayConfig     `yaml:"gateway"`
+	Context     ContextConfig     `yaml:"context"`
+	Experiment  *ExperimentConfig `yaml:"experiment"`
+	Capacity    CapacityConfig    `yaml:"capacity"`
 	// TaintApproval 打开后，Agent 视图里有不可信段（工具输出、外部内容）时，能力表 taint.approve_if_tainted
 	// 里的工具一律拒绝，等人工审批（8.4 节）。审批入口还没做，这一版是「有污点就拒绝」，默认关。
-	TaintApproval bool              `yaml:"taint_approval"`
-	Enforcer      string            `yaml:"enforcer"` // noop、cgroup、sched_ext
-	Gateway       GatewayConfig     `yaml:"gateway"`
-	Context       ContextConfig     `yaml:"context"`
-	Experiment    *ExperimentConfig `yaml:"experiment"`
-	L3            L3Config          `yaml:"l3"`
+	TaintApproval bool     `yaml:"taint_approval"`
+	L3            L3Config `yaml:"l3"`
+}
+
+// CapacityConfig 配置任务准入预算，省略的维度沿用默认值。
+type CapacityConfig struct {
+	Mem *float64 `yaml:"mem"` // 字节
+	CPU *float64 `yaml:"cpu"` // 等效核数
+	LLM *float64 `yaml:"llm"` // 每秒调用数
+	KV  *float64 `yaml:"kv"`  // token 数
+	VM  *float64 `yaml:"vm"`  // microVM 数
 }
 
 // ExperimentConfig 隔离场景三的 cgroup 并配置调度消融。

@@ -201,6 +201,9 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 	}
 	a.ExitCode = code
 	if code == 0 {
+		if stats, err := m.cg.Stats(id); err == nil {
+			a.Usage.MemPeak = max(a.Usage.MemPeak, stats.MemPeak)
+		}
 		_ = m.transitLocked(a, acb.Exited, "done")
 		return
 	}
@@ -505,6 +508,7 @@ func (m *Manager) UpdateUsage(id string) {
 	}
 	// 接管的进程不是当前 daemon 的子进程。组清空后内核无法再提供 wait 状态。
 	if m.adopted[id] && len(st.Procs) == 0 && m.cmds[id] == nil {
+		a.Usage.MemPeak = max(a.Usage.MemPeak, st.MemPeak)
 		code, reason := m.recordedExit(a)
 		a.ExitCode = code
 		if st.OOMKills > m.oomBase[id] {

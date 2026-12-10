@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -88,9 +89,11 @@ type Sched struct {
 	now      func() time.Time
 	// admitGate 由 PSI 反馈注入（4.5）：返回 false 时暂停准入新任务。
 	// nil 表示不设门（默认放行），不影响第 1 周行为。
-	save      func(*Task) error
-	admitGate func() bool
-	fifo      bool
+	save           func(*Task) error
+	admitGate      func() bool
+	fifo           bool
+	roleEst        map[string]RoleEstimate
+	saveCompletion func(*Task, RoleEstimate) error
 }
 
 // UseFIFO 让实验按入队顺序选择已就绪任务，仍保留依赖和容量约束。
@@ -154,7 +157,10 @@ func (s *Sched) Submit(t *Task) error {
 	if t.Est <= 0 {
 		t.Est = 1.0
 	}
-	s.est[t.ID] = t.Est
+	if peak := s.roleEst[t.Role].MemoryBytes; t.Demand.Mem == 0 && peak > 0 {
+		// 仅在未声明内存需求时使用历史估计，保留余量应对峰值变化。
+		t.Demand.Mem = math.Ceil(2 * peak)
+	}
 	t.State = Pending
 	if s.allDepsDoneLocked(t) {
 		t.State = Ready
@@ -163,12 +169,13 @@ func (s *Sched) Submit(t *Task) error {
 		return err
 	}
 	s.tasks[t.ID] = t
+	s.est[t.ID] = t.Est
+	s.applyRoleDuration(t)
 	s.recomputeRanksLocked()
 	return nil
 }
 
-// Complete 报告任务完成：actual 是真实耗时（EMA 更新 ĉ），memPeak 保留给
-// 第 8 章 obs；释放准入额度、解锁后继、重算 rank。
+// Complete 提交完成状态与角色样本，随后释放资源并唤醒后继。
 func (s *Sched) Complete(id string, actual time.Duration, memPeak int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,14 +183,36 @@ func (s *Sched) Complete(id string, actual time.Duration, memPeak int64) error {
 	if !ok {
 		return fmt.Errorf("sched: task %s not found", id)
 	}
+	if t.State == Done {
+		return nil
+	}
+	next := *t
+	next.State = Done
+	est := s.roleEst[t.Role]
+	est.Seconds = smooth(est.Seconds, actual.Seconds())
+	est.MemoryBytes = smooth(est.MemoryBytes, float64(memPeak))
+	var err error
+	if s.saveCompletion != nil {
+		err = s.saveCompletion(&next, est)
+	} else {
+		err = s.persist(&next)
+	}
+	if err != nil {
+		return fmt.Errorf("sched: 保存任务 %s 完成状态: %w", id, err)
+	}
 	if t.State == Running {
 		s.admitted = s.admitted.Sub(t.Demand)
 	}
-	t.State = Done
-	c := actual.Seconds()
-	s.est[id] = AlphaEMA*c + (1-AlphaEMA)*s.est[id]
-	if err := s.persist(t); err != nil {
-		return err
+	*t = next
+	if s.roleEst != nil {
+		s.roleEst[t.Role] = est
+		for _, task := range s.tasks {
+			if task.Role == t.Role {
+				s.applyRoleDuration(task)
+			}
+		}
+	} else {
+		s.est[id] = smooth(s.est[id], actual.Seconds())
 	}
 	s.unlockSuccessorsLocked(id)
 	s.recomputeRanksLocked()
