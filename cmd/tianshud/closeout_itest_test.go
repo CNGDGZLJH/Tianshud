@@ -313,6 +313,13 @@ func TestCloseoutRealPSI(t *testing.T) {
 
 // TestCloseoutCPUCompetition 在同一 CPU 上比较默认调度器和天枢策略。
 func TestCloseoutCPUCompetition(t *testing.T) {
+	// 先判前提再起运行时：没设加载器、内核没有 sched_ext（如 openEuler 24.03 原版 6.6 内核）时跳过
+	if os.Getenv("TIANSHU_SCX_LOADER") == "" {
+		t.Skip("需要设置 TIANSHU_SCX_LOADER 为加载器绝对路径")
+	}
+	if _, err := os.Stat("/sys/kernel/sched_ext/state"); err != nil {
+		t.Skip("内核没有 sched_ext")
+	}
 	_, lc := acceptanceRuntime(t)
 	state := func() string {
 		t.Helper()

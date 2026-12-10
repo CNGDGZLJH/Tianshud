@@ -14,7 +14,7 @@ import (
 )
 
 // 场景二 Analyst 的受限执行（issue #7 第一块）。和 tester 的 test 同一套 bwrap 外壳，
-// 区别是：任务目录里放的是数据文件，整个目录只读挂成 /work/repo，不认 humanize、toolz。
+// 区别是：任务目录里放的是数据文件，整个目录只读挂成 /work/repo，不认场景一的包目录（swePackages）。
 const (
 	analystTimeout  = 20 * time.Second
 	analystMaxOut   = 1 << 20  // 标准输出加标准错误的上限，超出部分截掉

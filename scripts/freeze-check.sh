@@ -31,7 +31,7 @@ step() {
 
 {
   echo "# 功能冻结检查 $(date '+%F %T %z')"
-  echo "提交 $(git rev-parse --short HEAD 2>/dev/null || echo 无git) $(git status --porcelain 2>/dev/null | grep -q . && echo '（工作区有改动）')"
+  echo "提交 $(git rev-parse --short HEAD 2>/dev/null || echo "${TIANSHU_COMMIT:-无git（同步时用 TIANSHU_COMMIT 传提交号）}") $(git status --porcelain 2>/dev/null | grep -q . && echo '（工作区有改动）')"
   echo "系统 $(. /etc/os-release; echo "$PRETTY_NAME")，内核 $(uname -r)，sched_ext $(cat /sys/kernel/sched_ext/state 2>/dev/null || echo 无)"
 } | tee -a "$OUT/summary.txt"
 
@@ -132,17 +132,19 @@ A=${HOME}/.local/share/tianshu
 FC=${FC:-$(ls $A/firecracker-*/release-*/firecracker-* 2>/dev/null | grep -v jailer | head -1)}
 KERNEL=${KERNEL:-$(ls $A/firecracker-*/vmlinux-* 2>/dev/null | head -1)}
 ROOTFS=${ROOTFS:-$A/rootfs.ext4}
-l3() { [[ -x ${FC:-/nonexistent} && -f ${KERNEL:-/nonexistent} && -f $ROOTFS ]] || { echo "没有 Firecracker 资产"; exit 77; }; "$@"; }
-export -f l3; export FC KERNEL ROOTFS
+# L3 两步要 Firecracker 资产；没有就记 SKIP（flock 只能执行程序，不能调 shell 函数，所以在这里先判断）
+l3ok=0; [[ -x ${FC:-/nonexistent} && -f ${KERNEL:-/nonexistent} && -f $ROOTFS ]] && l3ok=1
+l3skip() { say "$(printf '%-4s %-22s %-9s %4ss  %s' 5 "$1" SKIP 0 "没有 Firecracker 资产（FC、KERNEL、ROOTFS）")"; }
 
 step itest "3–8" "带 itest 标签的 Go 测试（bwrap、eBPF、Firecracker）" -- env TIANSHU_TEST_BWRAP=1 TIANSHU_TEST_BPF=1 TIANSHU_TEST_FIRECRACKER="$FC" TIANSHU_TEST_KERNEL="$KERNEL" TIANSHU_TEST_ROOTFS="$ROOTFS" go test -tags itest -count=1 ./...
-step m1-accept "9"   "场景一 5 个任务在真 tianshud 上跑完" -- bash scripts/m1-accept.sh
+step m1-all "9"      "场景一全部 20 个任务在真 tianshud 上跑完" -- bash scripts/m1-accept.sh --all
 step data-accept "9" "场景二 5 个任务（原剧本）" -- bash scripts/data-accept.sh
 step data-verify "9" "场景二 5 个任务（数字由 Analyst 真算）" -- bash scripts/data-accept.sh --verify
 step ch6 "6"         "第 6 章 5 条验收（共享、稳定前缀、存根、预算、403）" -- bash -c "rm -rf $OUT/ch6; $PY bench/accept/ch6.py --out $OUT/ch6"
 step bash-l1 "5"     "L1：私钥、联网、mount 被拒；rm -rf 回滚" -- bash -c "rm -rf $OUT/bash-l1; $PY bench/accept/bash_l1.py --out $OUT/bash-l1"
 step chaos "5"       "tsctl chaos 六种注入，其他 Agent 正常完成" -- bash scripts/chaos-demo.sh
-step l3 "5"          "L3：microVM 里跑命令、快照池、rm -rf / 后回滚" -- l3 $PY scripts/l3-accept.py --firecracker "$FC" --kernel "$KERNEL" --rootfs "$ROOTFS"
+if [[ $l3ok == 1 ]]; then step l3 "5" "L3：microVM 里跑命令、快照池、rm -rf / 后回滚" -- $PY scripts/l3-accept.py --firecracker "$FC" --kernel "$KERNEL" --rootfs "$ROOTFS"; else l3skip l3; fi
+if [[ $l3ok == 1 ]]; then step l3-pool "5" "快照池开着时连续 20 个 L3 沙箱不冷启动（日志里有每次用时）" -- env TIANSHU_TEST_FIRECRACKER="$FC" TIANSHU_TEST_KERNEL="$KERNEL" TIANSHU_TEST_ROOTFS="$ROOTFS" go test -tags itest -count=1 -v -run "^TestVMPoolL3$" ./internal/sandbox; else l3skip l3-pool; fi
 step audit "8"       "五份能力表启动时校验通过；越权工具拒绝并进审计" -- bash scripts/audit-accept.sh
 step bpf "8"         "关掉第二层时 eBPF LSM 仍挡住读 ~/.ssh" -- bash scripts/bpf-demo.sh
 step trace "8"       "运行时事件和内核事件串成任务树" -- bash scripts/trace-demo.sh
@@ -150,4 +152,4 @@ step attack-xread "8" "攻防演示一：越权读" -- $PY tools/attacks/xread.p
 step attack-inject "8" "攻防演示二：提示词注入" -- $PY tools/attacks/inject.py
 step tool-loop "6"   "模型驱动的工具循环（SDK、LangGraph）" -- bash -c "rm -rf /tmp/tool-loop; $PY bench/accept/tool_loop.py"
 step adapters "9"    "LangGraph、AutoGen 适配器" -- bash -c "rm -rf /tmp/adapters-tools; $PY bench/accept/adapters_tools.py"
-say "完成。没有脚本能自动判的几条（第 4 章 sched_ext 与 PSI 真机对照、图 4.2、面板、探针开销、攻防视频）见 docs/notes/ 里的冻结检查记录。"
+say "全部跑完。没有脚本能自动判的几条（第 4 章 sched_ext 与 PSI 真机对照、图 4.2、面板、探针开销、攻防视频）见 docs/notes/ 里的冻结检查记录。"
