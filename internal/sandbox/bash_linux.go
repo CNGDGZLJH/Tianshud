@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,7 +232,7 @@ func (r *BashRunner) exec(ctx context.Context, s Spec, rec *BashRecord) (Result,
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	args := bwrapArgs(work, s.Cmd[2] == "rw", s.Hide)
+	args := bwrapArgs(work, s.Cmd[2] == "rw", hiddenEntries(work, s.Hide, s.HidePaths))
 	args = append(args, "--seccomp", "3", "--", "/usr/bin/bash", "-c", s.Cmd[1])
 	cmd := exec.Command("/usr/bin/bwrap", args...)
 	cmd.ExtraFiles = []*os.File{filter} // 成为子进程的 fd 3
@@ -316,8 +318,66 @@ func (r *BashRunner) kill(cmd *exec.Cmd, group *toolCgroup) {
 	}
 }
 
+// maxHideWalk 是找要盖住的名字时最多看的目录项数，防止超大的工作目录拖慢每次 bash 调用。
+const maxHideWalk = 200000
+
+// hiddenEntries 算出工作目录里要盖住的相对路径（"." 表示整个工作目录）：names 在任意深度按名字匹配，
+// paths 是宿主上的绝对路径，只取落在工作目录里的。已经盖住的目录下面不再列。
+func hiddenEntries(work string, names, paths []string) []string {
+	real := work
+	if r, err := filepath.EvalSymlinks(work); err == nil {
+		real = r
+	}
+	var out []string
+	for _, p := range paths {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		for _, base := range []string{work, real} {
+			if rel, err := filepath.Rel(p, base); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+				return []string{"."} // 工作目录就在禁止的路径下面
+			}
+			if rel, err := filepath.Rel(base, p); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+				if _, err := os.Lstat(filepath.Join(work, rel)); err == nil {
+					out = append(out, rel)
+				}
+				break
+			}
+		}
+	}
+	if len(names) > 0 {
+		seen := 0
+		_ = filepath.WalkDir(work, func(p string, d fs.DirEntry, err error) error {
+			if seen++; seen > maxHideWalk {
+				return filepath.SkipAll
+			}
+			if err != nil || p == work || !slices.Contains(names, d.Name()) {
+				return nil
+			}
+			rel, _ := filepath.Rel(work, p)
+			out = append(out, rel)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		})
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	// 父目录已经盖住的，子路径不用再挂（bwrap 也挂不上去）
+	kept := out[:0]
+	for _, rel := range out {
+		if len(kept) > 0 && strings.HasPrefix(rel, kept[len(kept)-1]+"/") {
+			continue
+		}
+		kept = append(kept, rel)
+	}
+	return kept
+}
+
 // bwrapArgs 是 L1 的文件视图：只读的 /usr（含 lib、bin 的符号链接），新的 /proc、/dev、/tmp，
-// 工作目录挂在 /work/repo。hide 里的名字（能力表 fs.never 里“**/名字”这类）在工作目录顶层被盖住。
+// 工作目录挂在 /work/repo。hide 是 hiddenEntries 算出的相对路径：目录换成只读的空 tmpfs，
+// 文件换成 /dev/null。"." 表示整个工作目录都不让看。
 func bwrapArgs(work string, writable bool, hide []string) []string {
 	args := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
@@ -332,15 +392,16 @@ func bwrapArgs(work string, writable bool, hide []string) []string {
 		mount = "--bind"
 	}
 	args = append(args, mount, work, "/work/repo")
-	for _, name := range hide {
-		p := filepath.Join(work, name)
+	for _, rel := range hide {
+		p := filepath.Join(work, rel)
+		dst := filepath.Join("/work/repo", rel)
 		i, err := os.Lstat(p)
 		switch {
 		case err != nil:
 		case i.IsDir():
-			args = append(args, "--tmpfs", "/work/repo/"+name, "--remount-ro", "/work/repo/"+name)
+			args = append(args, "--tmpfs", dst, "--remount-ro", dst)
 		default:
-			args = append(args, "--ro-bind", "/dev/null", "/work/repo/"+name)
+			args = append(args, "--ro-bind", "/dev/null", dst)
 		}
 	}
 	return append(args,

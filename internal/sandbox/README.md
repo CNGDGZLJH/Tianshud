@@ -222,7 +222,7 @@ Firecracker 状态变更会等到响应或单次请求的 30 秒超时，执行�
 
 - **命名空间**：bwrap 新建挂载、PID、网络、IPC、UTS 命名空间，网络里只有回环网卡；去掉全部能力，清空环境变量。
 - **文件视图**：只挂只读的 `/usr` 和这个 Agent 的工作目录（`/work/repo`），宿主家目录、`/root`、`/etc`、守护进程 socket 都看不见。
-  能力表 `fs.rw` 含 `/work/repo` 时工作目录可写，否则只读；`fs.never` 里 `**/名字` 形式的条目在工作目录顶层盖住（例如 `.git`）。
+  能力表 `fs.rw` 含 `/work/repo` 时工作目录可写，否则只读；`fs.never` 里 `**/名字` 形式的条目在工作目录里任意深度盖住（例如 `.git`、`sub/.env`），写成绝对路径、落在工作目录里的条目也盖住（目录换成只读空 tmpfs，文件换成 `/dev/null`），不依赖 eBPF LSM；工作目录本身在某个 `fs.never` 路径下面时整个工作目录不让看。工作目录外的宿主文件（`~/.ssh`、`/etc/shadow`）L1 的文件视图里本来就没有。
 - **seccomp**：不引入 libseccomp，直接拼经典 BPF 交给 `bwrap --seccomp`；黑名单照代码 5.1，另加 `kexec_file_load`、
   `open_by_handle_at`、`userfaultfd`，以及带新建命名空间标志位的 `clone`。
 - **资源**：以 root 运行时每次调用单独建工具 cgroup（`/sys/fs/cgroup/tianshu/tools/...`），默认内存 1 GiB、进程 256；

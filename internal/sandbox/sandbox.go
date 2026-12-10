@@ -31,7 +31,10 @@ type Spec struct {
 	Cgroup  string        `json:"cgroup"`  // 放进哪个 cgroup（相对 cgroup.Root），空表示不放
 	Policy  string        `json:"policy"`  // 能力表名字，翻译成 Landlock/seccomp/网络规则
 	Timeout time.Duration `json:"timeout"` // 0 表示不限
-	Hide    []string      `json:"-"`       // 工作目录顶层要盖住的名字，由工具构造函数按能力表 fs.never 填写
+	Hide    []string      `json:"-"`       // 工作目录里任意深度都要盖住的名字（能力表 fs.never 的“**/名字”）
+	// HidePaths 是能力表 fs.never 里的绝对路径。落在工作目录里的，L1 在文件视图里盖住；
+	// 工作目录本身在它下面时整个工作目录盖住。工作目录外的宿主文件 L1 本来就看不到。
+	HidePaths []string `json:"-"`
 }
 
 // Result 是执行结果。
