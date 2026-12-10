@@ -153,3 +153,19 @@ step attack-inject "8" "攻防演示二：提示词注入" -- $PY tools/attacks/
 step tool-loop "6"   "模型驱动的工具循环（SDK、LangGraph）" -- bash -c "rm -rf /tmp/tool-loop; $PY bench/accept/tool_loop.py"
 step adapters "9"    "LangGraph、AutoGen 适配器" -- bash -c "rm -rf /tmp/adapters-tools; $PY bench/accept/adapters_tools.py"
 say "全部跑完。没有脚本能自动判的几条（第 4 章 sched_ext 与 PSI 真机对照、图 4.2、面板、探针开销、攻防视频）见 docs/notes/ 里的冻结检查记录。"
+
+# 以 root 跑完，bin/、bpf/build/ 和仓库里的 __pycache__ 属主都是 root：普通用户随后
+# make build/make scx 会因 clang 不能覆盖 root 的 .o 报 EPERM，python 也写不了 .pyc。
+# 收尾时把这些这次生成的东西交还给调用者（sudo 进来时 SUDO_UID/SUDO_GID 才有值）。
+if [[ -n ${SUDO_UID:-} && -n ${SUDO_GID:-} ]]; then
+  for d in bin bpf/build; do
+    [[ -d $d ]] && { chown -R "$SUDO_UID:$SUDO_GID" "$d" || say "清理：$d 的属主没改回 $SUDO_UID:$SUDO_GID"; }
+  done
+  shopt -s nullglob
+  for f in bpf/*.bpf.o bpf/*.skel.h; do
+    chown "$SUDO_UID:$SUDO_GID" "$f" || say "清理：$f 的属主没改回来"
+  done
+  find . -name __pycache__ -type d -print0 2>/dev/null \
+    | xargs -0 -r chown -R "$SUDO_UID:$SUDO_GID" 2>/dev/null \
+    || say "清理：__pycache__ 的属主没改回来，普通用户跑 python 可能写不了 .pyc"
+fi
