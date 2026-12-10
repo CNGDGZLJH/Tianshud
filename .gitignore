@@ -50,3 +50,5 @@ bpf/build/
 # 设计文档 PDF（make paper 生成，可重现）
 docs/paper/build/
 docs/paper/*.pdf
+# 答辩 PPT 的生成结果（docs/slides/build_deck.py）
+docs/slides/out/
