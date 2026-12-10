@@ -413,8 +413,10 @@ def convert(md):
         j = i
         while j < len(lines) and not lines[j].strip():
             j += 1
-        if re.match(r"^表\s*\d+(\.\d+)*\s", text) and j < len(lines) and lines[j].strip().startswith("|"):
-            pending_caption = text
+        # 有的章把表题写成粗体（**表 10.4 …**），去掉外层的 ** 再认
+        cap = re.sub(r"^\*\*(.+)\*\*$", r"\1", text)
+        if re.match(r"^表\s*\d+(\.\d+)*\s", cap) and j < len(lines) and lines[j].strip().startswith("|"):
+            pending_caption = cap
             continue
         out.append(inline(text) + "\n")
     return "\n".join(out)

@@ -33,7 +33,7 @@
     block(sticky: true, above: 1.2em, below: 0.5em, width: 100%,
       align(center, text(font: sans, size: 9.5pt, weight: "medium", caption)))
   }
-  block(above: if caption != none { 0.4em } else { 1em }, below: 1.1em, t)
+  block(above: if caption != none { 0.4em } else { 1em }, below: 1.1em, align(center, t))
 }
 
 // 引用块：章首的说明、待补的提示。
