@@ -295,3 +295,72 @@ func TestVLLMCachedTokens(t *testing.T) {
 		t.Fatalf("应当认 vLLM 的 prompt_tokens_details.cached_tokens，实际 %d", u.CachedTokens())
 	}
 }
+
+// #9：vLLM 后端按配置的 extra_body 发 chat_template_kwargs 关思考模式；后端仍回了思考块时，
+// 返回值和工具调用解析都不带它。extra_body 写标准字段时网关不启动。
+func TestExtraBodyAndThink(t *testing.T) {
+	cfg, err := config.Load("../../configs/dev.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vllm config.Backend
+	for _, b := range cfg.Gateway.Backends {
+		if b.Name == "vllm" {
+			vllm = b
+		}
+	}
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"<think>\n想一想\n</think>\n\n{\"tool\":\"grep\",\"args\":{\"pattern\":\"x\"}}"}}],"usage":{"prompt_tokens":5,"completion_tokens":3}}`))
+	}))
+	defer srv.Close()
+	vllm.BaseURL = srv.URL + "/v1"
+	g, err := New(config.GatewayConfig{Default: "vllm", Backends: []config.Backend{vllm}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := g.Call(context.Background(), Request{Messages: msg("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kw, _ := got["chat_template_kwargs"].(map[string]any)
+	if v, ok := kw["enable_thinking"]; !ok || v != false || got["model"] != "qwen3-8b" {
+		t.Fatalf("请求体没有关思考模式或丢了模型名：%v", got)
+	}
+	if strings.Contains(res.Text, "think") || res.ToolCall == nil || res.ToolCall.Name != "grep" {
+		t.Fatalf("思考块应当去掉、工具调用照常解析：%q %+v", res.Text, res.ToolCall)
+	}
+	vllm.ExtraBody = map[string]any{"model": "别的"}
+	if _, err := New(config.GatewayConfig{Default: "vllm", Backends: []config.Backend{vllm}}, nil); err == nil || !strings.Contains(err.Error(), "model") {
+		t.Fatalf("extra_body 覆盖标准字段时应当报错，实际 %v", err)
+	}
+}
+
+func TestDropThink(t *testing.T) {
+	for in, want := range map[string]string{
+		"<think>想</think>\n\n答案":  "答案",
+		"答案":                      "答案",
+		"<think>没写完":              "<think>没写完",
+		"  <think></think>  答案  ": "答案",
+	} {
+		if got := dropThink(in); got != want {
+			t.Errorf("dropThink(%q) = %q，想要 %q", in, got, want)
+		}
+	}
+}
+
+// 内置工具声明了参数（tool_schemas.json），模型不用猜参数名；其余工具仍是任意对象。
+func TestToolDefsSchemas(t *testing.T) {
+	defs := toolDefs([]string{"bash", "read_file", "自定义"})
+	props, _ := defs[0].Function.Parameters["properties"].(map[string]any)
+	if _, ok := props["cmd"]; !ok || fmt.Sprint(defs[1].Function.Parameters["required"]) != "[path]" {
+		t.Fatalf("内置工具的参数声明不对：%+v", defs)
+	}
+	if fmt.Sprint(defs[2].Function.Parameters) != "map[type:object]" {
+		t.Fatalf("未知工具应当是任意对象：%+v", defs[2].Function.Parameters)
+	}
+}

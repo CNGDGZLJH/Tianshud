@@ -166,7 +166,10 @@ func New(cfg config.GatewayConfig, events *obs.Hub) (*Gateway, error) {
 		if b.Name == "" || b.BaseURL == "" {
 			return nil, fmt.Errorf("gateway: 后端配置缺 name 或 base_url：%+v", b)
 		}
-		var be Backend = &OpenAIBackend{BackendName: b.Name, BaseURL: b.BaseURL, Model: b.Model}
+		if err := CheckExtraBody(b.ExtraBody); err != nil {
+			return nil, fmt.Errorf("gateway: 后端 %s：%w", b.Name, err)
+		}
+		var be Backend = &OpenAIBackend{BackendName: b.Name, BaseURL: b.BaseURL, Model: b.Model, Extra: b.ExtraBody}
 		if b.APIKeyEnv != "" {
 			key := os.Getenv(b.APIKeyEnv)
 			if key == "" {
@@ -251,7 +254,8 @@ func (g *Gateway) Call(ctx context.Context, req Request) (*Result, error) {
 	release(resp.Usage.PromptTokens + resp.Usage.CompletionTokens)
 	g.charge(req.Agent, resp.Usage)
 	g.publish(req.Agent, name, resp.Usage, queued, latency, fp, info, nil)
-	out := &Result{Text: resp.Text(), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency,
+	// 后端没关掉思考模式时，思考块不进返回值和历史（#9 的兜底）
+	out := &Result{Text: dropThink(resp.Text()), Usage: resp.Usage, Backend: name, Queued: queued, Latency: latency,
 		Prefix: fp, Warm: info.Warm, Jumped: info.Jumped}
 	if len(resp.Choices) > 0 {
 		out.ToolCall = nativeToolCall(resp.Choices[0].Message)

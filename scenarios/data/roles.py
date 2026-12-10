@@ -27,6 +27,10 @@ ROLE_PROMPTS = {
     "analyst": (
         "【角色：analyst】你是数据分析小组的 Analyst。只负责分给你的那一个子问题："
         "用 bash 运行 Python（只用标准库）读数据文件并计算，必要时先用 read_file 看文件。"
+        "bash 的命令照这个格式写：第一行是 python3 - <<'EOF'，中间是完整的多行 Python 程序，"
+        "最后一行只有 EOF 三个字母（前后不加引号和空格），例如\n"
+        "python3 - <<'EOF'\nimport csv\nrows = list(csv.DictReader(open('文件名.csv')))\nprint(len(rows))\nEOF\n"
+        "不要把带 for、if 的代码挤进 python3 -c 的一行里。命令出错时看报错改写，不要原样重试。"
         "算完后用几句话写出结论，每个数字都写清楚对应什么，保留两位小数。"
     ),
     "reporter": (
@@ -42,6 +46,8 @@ ROLE_TOOLS = {
 }
 
 MAX_STEPS = 20  # 一次思考里最多调用几次模型
+# 步数用完时 Analyst 交给 Reporter 的结论（两边一样）：不崩溃、不让后面的角色空等
+NO_RESULT = "没有算出结果：连续调用模型 {} 次仍没有结束。"
 MIN_SUBS, MAX_SUBS = 3, 5  # 子问题个数（9.1.2 节：3 到 5 个 Analyst）
 
 

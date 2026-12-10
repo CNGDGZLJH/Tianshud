@@ -120,6 +120,13 @@
 - 冻结范围为表 2.1 的 HTTP 方法与路径、已发布的请求与响应约定，以及 ACB 的字段、JSON 名称和既有语义。基线见 [路由声明](../internal/api/types.go)、[接口说明](api.md) 和 [ACB](../internal/acb/acb.go)。兼容扩展须可缺省，修改既有约定前由三位负责人共同确认。
 - 当前兼容扩展包括 ACB 的 `workdir`、`cmdline`，以及任务请求的 `program`、`workdir`、`est`、`timeout_s`。`READY → FAILED` 用于启动后崩溃，`READY → WAITING` 用于阻塞收信，状态变更经生命周期模块校验。此处补记当前基线，三方签核待确认。
 
+## 2026-12-10 实验统一关掉模型的思考模式（#9）
+
+- **正式实验（E2、E5，以及场景一、二的真模型运行）一律不开思考模式。** 3090 上的 Qwen3-8B 默认先写一大段 `<think>…</think>`：12.03 真模型复验时，场景二的报告里混进了思考过程，输出 token 大头都是思考；思考段进历史以后还会打乱稳定前缀，E2 的 token 和命中率会被它主导，比不出上下文机制的差别。
+- **做法**：后端配置加 `extra_body`，原样并进请求体，`configs/dev.yaml` 的 vllm 后端写 `chat_template_kwargs: {enable_thinking: false}`。B0 读同一项、发一样的请求体，保证对照公平。`extra_body` 不能覆盖 model、messages 这些标准字段，写了启动时报错。
+- **兜底**：后端没关掉、仍回了完整的思考块时，网关和 B0 都在返回值和历史里去掉它，工具调用照常解析。
+- 第 10 章「实验设置」写明：模型为 Qwen3-8B-AWQ（vLLM 0.8.5.post1），关闭思考模式，temperature 0。
+
 ## 待定
 
 - [ ] 接口冻结基线三方签核

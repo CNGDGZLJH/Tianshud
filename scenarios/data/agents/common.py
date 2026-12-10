@@ -73,6 +73,10 @@ def report_key(coordinator_id: str) -> str:
     return f"data-report-{coordinator_id}"
 
 
+class StepLimitError(RuntimeError):
+    """think() 的步数用完。"""
+
+
 def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> str:
     """反复调用模型，模型要工具就执行工具，直到模型给出不调工具的回复（和场景一的 think 相同）。"""
     for _ in range(MAX_STEPS):
@@ -88,7 +92,7 @@ def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> str:
             ctx.append("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
             continue
         ctx.append_tool_result(res)
-    raise RuntimeError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
+    raise StepLimitError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
 
 
 def recv_until(me: tianshu.Agent, idle_s: float = IDLE_S, poll_s: float = 30) -> tianshu.Message | None:

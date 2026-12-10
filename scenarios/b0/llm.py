@@ -2,7 +2,8 @@
 
 为了对照公平，请求的写法和天枢网关（internal/gateway）保持一致：
   - 后端从同一份配置（configs/dev.yaml 的 gateway.backends）读，模型、地址、密钥环境变量都一样；
-  - 请求体同样是 model、messages、temperature=0、tools（每个工具声明成任意对象）；
+  - 请求体同样是 model、messages、temperature=0、tools（每个工具声明成任意对象），再并进后端配置的 extra_body
+    （vLLM 上用它关 Qwen3 的思考模式，#9）；回复开头完整的思考块同样去掉，不进历史；
   - 工具提示词（ToolPrompt）一字不差，放在 messages 最后；
   - 工具调用的解析一样：先认原生 tool_calls，没有时按 {"tool": 名字, "args": {...}} 的文本约定解析；
   - 每个后端的并发上限取配置里的 max_inflight（网关按后端限流，B0 用信号量做同样的限制）。
@@ -39,27 +40,42 @@ def tool_prompt(tools: list[str]) -> str:
     )
 
 
+# 内置工具参数的 JSON Schema，和网关读同一个文件（internal/gateway/tool_schemas.json）
+TOOL_SCHEMAS = json.loads((ROOT / "internal" / "gateway" / "tool_schemas.json").read_text(encoding="utf-8"))
+
+
 def tool_defs(tools: list[str]) -> list[dict]:
-    """和 internal/gateway/reply.go 的 toolDefs 一致：参数先声明成任意对象。"""
+    """和 internal/gateway/reply.go 的 toolDefs 一致：内置工具按 tool_schemas.json 声明参数，其余是任意对象。"""
     return [
         {
             "type": "function",
             "function": {
                 "name": t,
                 "description": "天枢工具 " + t + "，参数见工具说明",
-                "parameters": {"type": "object"},
+                "parameters": TOOL_SCHEMAS.get(t, {"type": "object"}),
             },
         }
         for t in tools
     ]
 
 
+# 和 gateway.reservedBody 一样：extra_body 不能覆盖的标准字段
+RESERVED_BODY = {"model", "messages", "temperature", "max_tokens", "tools", "stream"}
+
+
+def drop_think(text: str | None) -> str:
+    """和 gateway.dropThink 一致：去掉开头写完整了的 <think>…</think> 和它后面的空白；没写完时原样返回。"""
+    t = text or ""
+    s = t.strip()
+    if s.startswith("<think>") and "</think>" in s:
+        return s.split("</think>", 1)[1].strip()
+    return t
+
+
 def parse_tool_call(text: str) -> dict | None:
     """和 gateway.ParseToolCall 一致：去掉开头的 <think>…</think> 思考块后（可以包在 ```json 代码块里），
     以带非空 tool 字段的 JSON 对象开头。一条回复里连写几个调用只取第一个；tool 是 none、null 时视为不调工具。"""
-    s = (text or "").strip()
-    if s.startswith("<think>") and "</think>" in s:
-        s = s.split("</think>", 1)[1].strip()
+    s = drop_think(text)
     if s.startswith("```"):
         rest = s[3:]
         rest = rest[4:] if rest.startswith("json") else rest
@@ -86,6 +102,7 @@ class Backend:
     model: str
     api_key: str = ""
     max_inflight: int = 8
+    extra_body: dict = field(default_factory=dict)
 
     @classmethod
     def from_config(cls, name: str = "", config: Path | None = None) -> Backend:
@@ -97,7 +114,10 @@ class Backend:
         for b in cfg["backends"]:
             if b["name"] == name:
                 key = os.environ.get(b["api_key_env"], "") if b.get("api_key_env") else ""
-                return cls(name, b["base_url"], b.get("model", ""), key, int(b.get("max_inflight") or 8))
+                extra = b.get("extra_body") or {}
+                if bad := sorted(RESERVED_BODY & set(extra)):
+                    raise ValueError(f"后端 {name} 的 extra_body 不能写标准字段 {bad}")
+                return cls(name, b["base_url"], b.get("model", ""), key, int(b.get("max_inflight") or 8), dict(extra))
         raise KeyError(f"配置里没有后端 {name}")
 
 
@@ -158,6 +178,9 @@ class LLM:
         body = {"model": self.backend.model, "messages": msgs, "temperature": 0}
         if tools:
             body["tools"] = tool_defs(tools)
+        for k, v in self.backend.extra_body.items():
+            if k not in RESERVED_BODY:
+                body[k] = v
         req = urllib.request.Request(
             self.backend.base_url.rstrip("/") + "/chat/completions",
             data=json.dumps(body, ensure_ascii=False).encode(),
@@ -181,7 +204,7 @@ class LLM:
             ms = (time.monotonic() - t0) * 1000
         self.usage.add(agent, data.get("usage") or {}, ms)
         m = data["choices"][0]["message"]
-        text = m.get("content") or ""
+        text = drop_think(m.get("content"))
         calls = m.get("tool_calls") or []
         if calls and (calls[0].get("function") or {}).get("name"):
             f = calls[0]["function"]

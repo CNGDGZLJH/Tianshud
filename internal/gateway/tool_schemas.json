@@ -1,0 +1,71 @@
+{
+  "read_file": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "仓库里的相对路径"
+      }
+    },
+    "required": [
+      "path"
+    ]
+  },
+  "list_dir": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "仓库里的相对路径，省略表示仓库根目录"
+      }
+    }
+  },
+  "grep": {
+    "type": "object",
+    "properties": {
+      "pattern": {
+        "type": "string",
+        "description": "要搜的正则表达式"
+      },
+      "path": {
+        "type": "string",
+        "description": "在哪个相对路径下搜，省略表示整个仓库"
+      }
+    },
+    "required": [
+      "pattern"
+    ]
+  },
+  "bash": {
+    "type": "object",
+    "properties": {
+      "cmd": {
+        "type": "string",
+        "description": "要执行的 shell 命令"
+      }
+    },
+    "required": [
+      "cmd"
+    ]
+  },
+  "ctx_read": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "段 ID（存根里写着）"
+      },
+      "start": {
+        "type": "integer",
+        "description": "起始行，从 1 开始"
+      },
+      "end": {
+        "type": "integer",
+        "description": "结束行（含）"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

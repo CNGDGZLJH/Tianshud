@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	_ "embed"
 	"encoding/json"
 	"strings"
 )
@@ -55,8 +56,30 @@ func stripThink(text string) string {
 	return text
 }
 
-// toolDefs 把工具名变成 OpenAI 格式的工具声明。能力表里还没有参数的 JSON Schema，
-// 先声明成任意对象，参数是否合法由工具调用接口（POST /v1/agents/{id}/tool）检查。
+// dropThink 去掉开头写完整了的思考块和它后面的空白；没有思考块或思考没写完时原样返回。
+func dropThink(text string) string {
+	if s := stripThink(text); s != text {
+		return strings.TrimSpace(s)
+	}
+	return text
+}
+
+// toolSchemasJSON 是内置工具参数的 JSON Schema。B0（scenarios/b0/llm.py）读同一个文件，两边声明一样。
+// 12.10 真模型复验：只声明成任意对象时，Qwen3 把 bash 的参数猜成 command，工具一律返回参数无效。
+//
+//go:embed tool_schemas.json
+var toolSchemasJSON []byte
+
+var toolSchemas = func() map[string]map[string]any {
+	var m map[string]map[string]any
+	if err := json.Unmarshal(toolSchemasJSON, &m); err != nil {
+		panic("gateway: tool_schemas.json: " + err.Error())
+	}
+	return m
+}()
+
+// toolDefs 把工具名变成 OpenAI 格式的工具声明。内置工具按 tool_schemas.json 声明参数，
+// 其余的声明成任意对象；参数是否合法仍由工具调用接口（POST /v1/agents/{id}/tool）检查。
 func toolDefs(tools []string) []ToolDef {
 	defs := make([]ToolDef, 0, len(tools))
 	for _, name := range tools {
@@ -65,6 +88,9 @@ func toolDefs(tools []string) []ToolDef {
 		d.Function.Name = name
 		d.Function.Description = "天枢工具 " + name + "，参数见工具说明"
 		d.Function.Parameters = map[string]any{"type": "object"}
+		if s, ok := toolSchemas[name]; ok {
+			d.Function.Parameters = s
+		}
 		defs = append(defs, d)
 	}
 	return defs

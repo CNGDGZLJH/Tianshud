@@ -7,8 +7,8 @@
 
 import re
 
-from common import exit_with, recv_until, send, team_key, think
-from roles import ROLE_PROMPTS, ROLE_TOOLS
+from common import StepLimitError, exit_with, recv_until, send, team_key, think
+from roles import MAX_STEPS, NO_RESULT, ROLE_PROMPTS, ROLE_TOOLS
 
 import tianshu
 
@@ -26,7 +26,11 @@ def main() -> None:
     ctx.append("user", msg.text)
     m = re.search(r"【子问题：(\d+)】.*?\n子问题：(.*)", msg.text, re.S)
     k, sub = int(m.group(1)), m.group(2)
-    text = think(me, ctx, ROLE_TOOLS["analyst"])
+    try:
+        text = think(me, ctx, ROLE_TOOLS["analyst"])
+    except StepLimitError:
+        # 崩溃会被监督器重启，可派活消息已经收过，重启后只能空等；照样交一条结论，让 Reporter 收尾
+        text = NO_RESULT.format(MAX_STEPS)
 
     coordinator = me.acb().get("parent") or msg.from_
     team, _ = me.board(team_key(coordinator)).get()
