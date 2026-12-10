@@ -13,7 +13,7 @@
 | 6 上下文 | 段与视图、稳定前缀、压缩、缓存亲和、和 DeepSeek 工作的关系（初稿：[design-ch6-context.md](design-ch6-context.md)） | 设计创新、性能 | 安南 |
 | 7 通信 | 三种原语、句柄传递、背压（初稿：[Agent 通信](design-ch7-communication.md)） | 完整性 | 刘金河 |
 | 8 安全与观测 | 威胁模型、三层拦截、攻防演示、观测（初稿：[安全策略与可观测性](design-ch8-security.md)） | 完整性 | 王浩 |
-| 9 实现 | 代码规模、关键实现细节、openEuler 适配、测试与 CI、扩展点、踩过的坑 | 实现深度、工程质量 | 各自 |
+| 9 实现 | 代码规模、关键实现细节、openEuler 适配、测试与 CI、扩展点、踩过的坑（初稿：[design-ch9-implementation.md](design-ch9-implementation.md)） | 实现深度、工程质量 | 各自 |
 | 10 评测 | 场景、对照组、实验矩阵；每个实验按“假设、设置、结果、分析、局限”写（初稿：[design-ch10-evaluation.md](design-ch10-evaluation.md)，数字是 12.03 预跑） | 性能、实验与分析 | 安南汇总 |
 | 11 相关工作 | 和 AIOS、SchedCP、AgentCgroup、Agent libOS、Agent Substrate 等的对比（初稿：[design-ch11-related.md](design-ch11-related.md)） | 设计创新 | 安南 |
 | 12 总结与展望 | 做到了什么、局限性、未来工作（多机）（初稿：[design-ch12-conclusion.md](design-ch12-conclusion.md)） | 全部 | 安南 |
@@ -27,5 +27,7 @@
 | 模型后端 | `gateway.Backend` | `internal/gateway/gateway.go` |
 | 上下文压缩策略 | `ctxmgr.Compressor` | `internal/ctxmgr/ctxmgr.go` |
 | 能力表 | `policies/*.yaml` 与 `policy.Checker` | `internal/policy/policy.go` |
+
+**排版**：`make paper` 按上表的顺序把各章合成一份 PDF（`docs/paper/天枢设计文档.pdf`，不进 Git）。还没有文件的章放一页占位（现在 12 章都有了）；模板是 `docs/paper/main.typ`，Markdown 到 Typst 的转换在 `docs/paper/build.py`。
 
 答辩 PPT 提纲、演示视频脚本和评委问题清单不属于设计文档正文，单独放在 [defense-plan.md](defense-plan.md)。
