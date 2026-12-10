@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,10 @@ func TestParseToolCall(t *testing.T) {
 }
 
 func TestToolPrompt(t *testing.T) {
+	// #12：去掉这句时，真模型在要求的工具都用过以后仍会原样再调一次（12.10 实验，见 docs/decisions.md）
+	if !strings.Contains(ToolPrompt([]string{"grep"}), "不要再调用工具") {
+		t.Fatal("工具说明里要有收尾的那句")
+	}
 	if ToolPrompt(nil) != "" {
 		t.Fatal("没有工具时不加提示")
 	}
