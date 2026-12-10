@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,29 @@ for name, rc in [('mount', libc.mount(b'none', b'/tmp', b'tmpfs', 0, None)),
 		expect(run(py, "ro", false), false, "mount -1 Operation not permitted", "ptrace -1 Operation not permitted", "unshare -1 Operation not permitted")
 		expect(run("mount -t tmpfs none /tmp", "ro", false), true)
 	})
+	t.Run("fs.never：任意深度的名字和工作目录里的绝对路径都盖住，不靠 eBPF", func(t *testing.T) {
+		for _, f := range []string{"sub/deep/.env", "secret/key.txt"} {
+			p := filepath.Join(repo, f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("FAKE-SECRET\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer func() { _ = os.RemoveAll(filepath.Join(repo, "sub")); _ = os.RemoveAll(filepath.Join(repo, "secret")) }()
+		s := Spec{Agent: "a-1", Level: L1, Policy: "coder", Timeout: 20 * time.Second,
+			Cmd:  []string{"bash", "cat sub/deep/.env secret/key.txt /work/repo/secret/key.txt; ls secret | wc -l", "ro"},
+			Hide: []string{".git", ".env"}, HidePaths: []string{filepath.Join(repo, "secret"), "/etc/shadow"}}
+		res, err := r.Run(context.Background(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(res.Stdout), "FAKE-SECRET") {
+			t.Fatalf("fs.never 里的文件被读到了：%s", res.Stdout)
+		}
+		expect(res, false, "0")
+	})
 	t.Run("只读模式写不进去，.git 被盖住", func(t *testing.T) {
 		expect(run("echo x > pkg/a.py", "ro", false), true, "Read-only file system")
 		expect(run("ls -A .git | wc -l", "ro", false), false, "0")
@@ -164,5 +188,32 @@ for name, rc in [('mount', libc.mount(b'none', b'/tmp', b'tmpfs', 0, None)),
 	})
 	if len(recs) == 0 || recs[0].CmdBytes == 0 || recs[0].Agent != "a-1" {
 		t.Fatalf("执行记录不对：%+v", recs)
+	}
+}
+
+func TestHiddenEntries(t *testing.T) {
+	work := t.TempDir()
+	for _, f := range []string{".env", "a/.env", "a/b/.git/config", "keep/x.py", "secret/k", "secret/sub/.env"} {
+		p := filepath.Join(work, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := hiddenEntries(work, []string{".env", ".git"}, []string{filepath.Join(work, "secret"), "/etc/shadow", filepath.Join(work, "没有")})
+	want := []string{".env", "a/.env", "a/b/.git", "secret"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("hiddenEntries = %v，想要 %v", got, want)
+	}
+	if got := hiddenEntries(filepath.Join(work, "keep"), nil, []string{work}); !slices.Equal(got, []string{"."}) {
+		t.Fatalf("工作目录在禁止路径下面时应整个盖住：%v", got)
+	}
+	args := strings.Join(bwrapArgs(work, false, want), " ")
+	for _, w := range []string{"--ro-bind /dev/null /work/repo/a/.env", "--tmpfs /work/repo/a/b/.git", "--tmpfs /work/repo/secret"} {
+		if !strings.Contains(args, w) {
+			t.Errorf("bwrap 参数里没有 %q：%s", w, args)
+		}
 	}
 }

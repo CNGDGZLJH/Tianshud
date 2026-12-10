@@ -22,7 +22,8 @@ func TestBuildBash(t *testing.T) {
 		t.Fatalf("白名单命令：%v %v", s.Cmd, err)
 	}
 	s, err = BuildBash(coder, map[string]any{"cmd": "pytest -q tests/"})
-	if err != nil || !slices.Equal(s.Cmd, []string{"bash", "pytest -q tests/", "rw"}) || !slices.Equal(s.Hide, []string{".git", ".env"}) {
+	if err != nil || !slices.Equal(s.Cmd, []string{"bash", "pytest -q tests/", "rw"}) || !slices.Equal(s.Hide, []string{".git", ".env"}) ||
+		!slices.Equal(s.HidePaths, []string{"/etc/shadow"}) {
 		t.Fatalf("通用命令（可写）：%+v %v", s, err)
 	}
 	s, err = BuildBash(tester, map[string]any{"cmd": "ls"})
