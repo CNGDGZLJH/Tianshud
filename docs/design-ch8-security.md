@@ -332,9 +332,17 @@ task t-trace
 
 12.10 在 openEuler 上用真 tianshud 和 M1 执行器跑场景一的两个任务（8 个 Agent）截了图：
 
-![观测面板：运行中](notes/figs/2026-12-10-panel-running.png)
+整页截图见 `docs/notes/figs/2026-12-10-panel-running.png`（运行中）和 `2026-12-10-panel-done.png`（完成）。整页缩进版面以后字太小，下面只放两块局部，并重新拼排过。
 
-**图 8.2 观测面板（运行中）**。完成时的截图见 [2026-12-10-panel-done.png](notes/figs/2026-12-10-panel-done.png)。【待补：截图时发现 Agent 列表「工具调用」一列在实时模式下一直是 0，ACB 的 `tool_calls` 没有人写，已在 !75 修掉；两张图是修之前截的，放进 PDF 前要重截。】
+![观测面板的 Agent 列表（运行中，局部）](notes/figs/2026-12-10-panel-running-agents.png)
+
+**图 8.2 观测面板的 Agent 列表（运行中，从整页截图裁出）**。原表有 15 列，排版时拆成上下两半：上半是身份、状态和任务，下半（左边重复 ID 列）是资源和用量。8 个 Agent 分属两个任务（humanize、toolz）：两个 Planner 派活以后在「等待」，两个 Coder 在「思考」。每行是一个 Agent 的 ACB 字段：沙箱级别、CPU 权重、CPU 时间和内存峰值取自它的 cgroup，token、前缀缓存命中率和模型调用次数由模型网关记账。
+
+![观测面板的时间线（运行中，局部）](notes/figs/2026-12-10-panel-running-timeline.png)
+
+**图 8.3 观测面板的时间线（运行中，从整页截图裁出）**。只截了 1.8 秒以后的部分，之前没有活动。横轴是任务开始后的秒数，每个 Agent 一行：浅蓝是就绪，蓝色是思考，紫色是等待；圆点是模型调用，菱形是工具调用。可以看到 Planner 思考约 2.4 秒以后派出 Coder、Tester、Reviewer，后三者起来时 Planner 转为等待。
+
+【待补：截图时发现 Agent 列表「工具调用」一列在实时模式下一直是 0，ACB 的 `tool_calls` 没有人写，已在 !75 修掉；两张图是修之前截的，放进 PDF 前要重截。】
 
 ### 8.8.5 E7：观测和陷入的开销
 

@@ -2,8 +2,10 @@
 """docs/paper/build.py：把 docs/design.md 列出的各章 Markdown 合成一份 PDF（天枢设计文档）。
 
 用法（仓库根目录）：
-    make paper                       # 等价于 python3 docs/paper/build.py
+    make paper                       # 给老师的版本，等价于 python3 docs/paper/build.py
+    make paper COMMIT=1              # 内部版本：封面底下写“由仓库提交 … 生成”（--with-commit）
     python3 docs/paper/build.py --typ-only   # 只生成 docs/paper/build/body.typ，不调 typst
+    python3 docs/paper/build.py --prune      # 顺便删掉 docs/paper/figs 里不再用到的 Mermaid 图
 
 做法：按 docs/design.md 的章节表找每章的文件（表里没写链接的，按 docs/design-ch<n>-*.md 找；
 都找不到就放一页占位），用下面的小转换器把 Markdown 转成 Typst，再用 docs/paper/main.typ
@@ -12,17 +14,26 @@
 
 转换器只覆盖设计文档实际用到的 Markdown：标题、段落、有序/无序列表（可嵌套）、表格、
 代码块、行内代码、粗体、斜体、链接、引用块、分隔线、TeX 数学（$…$、$$…$$）。
-Mermaid 代码块排成占位框加源码（typst 画不了 Mermaid）。
+Mermaid 代码块：按源码加渲染配置的 SHA-256 前 12 位导出成 docs/paper/figs/mermaid-<哈希>.png（提交进 Git），
+改了源码或配置哈希就变，会重新导出；图已经在的不用再导出，所以没装 mermaid-cli 的机器也能排版。
+导出用 mermaid-cli（mmdc）加本机的 Chrome：按 $MMDC、PATH 里的 mmdc、~/tools/mmdc 的顺序找，
+Chrome 按 $PUPPETEER_EXECUTABLE_PATH、/usr/bin/google-chrome 找。找不到又缺图时，排成占位框加源码。
+流程图缩得太小时会换个方向再导一份，两份都留在 figs/ 里当缓存（没选上的那份下次不用再导）。
+导出 PNG 而不是 SVG：mermaid 的 SVG 把文字放在 foreignObject 里，typst 显示不出来。
 """
 
 import argparse
 import datetime
 import glob
+import hashlib
+import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOCS = os.path.dirname(HERE)
@@ -325,6 +336,110 @@ def convert_list(lines):
     return "".join("{}{} {}\n".format("  " * lv, mk, inline(t)) for lv, mk, t in items) + "\n"
 
 
+FIGS = os.path.join(HERE, "figs")
+MERMAID_SCALE = 3  # 导出 3 倍像素，打印清楚
+MERMAID_CONFIG = {
+    "theme": "neutral",
+    "themeVariables": {"fontFamily": "Source Han Sans SC, Noto Sans CJK SC, sans-serif", "fontSize": "15px"},
+    # 按自然尺寸画，不要被 mmdc 的 800 像素页面压窄；缩放统一由 mermaid() 按版心算
+    "flowchart": {"useMaxWidth": False},
+    "sequence": {"useMaxWidth": False, "wrap": True, "width": 130, "actorMargin": 30},  # 长消息换行，图不被撑宽
+    "state": {"useMaxWidth": False},
+}
+USED_FIGS = set()
+_mmdc_missing_warned = False
+
+
+def find_mmdc():
+    for c in (os.environ.get("MMDC"), shutil.which("mmdc"), os.path.expanduser("~/tools/mmdc/node_modules/.bin/mmdc")):
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def export_mermaid(src, out):
+    """用 mmdc 把一段 Mermaid 导出成 PNG。成功返回 True。"""
+    global _mmdc_missing_warned
+    mmdc = find_mmdc()
+    if not mmdc:
+        if not _mmdc_missing_warned:
+            print("没找到 mermaid-cli（mmdc），缺的 Mermaid 图排成占位框", file=sys.stderr)
+            _mmdc_missing_warned = True
+        return False
+    chrome = os.environ.get("PUPPETEER_EXECUTABLE_PATH") or "/usr/bin/google-chrome"
+    with tempfile.TemporaryDirectory() as d:
+        mmd, cfg, pp = (os.path.join(d, n) for n in ("in.mmd", "config.json", "puppeteer.json"))
+        with open(mmd, "w", encoding="utf-8") as fp:
+            fp.write(src)
+        with open(cfg, "w", encoding="utf-8") as fp:
+            json.dump(MERMAID_CONFIG, fp)
+        with open(pp, "w", encoding="utf-8") as fp:
+            json.dump({"executablePath": chrome, "args": ["--no-sandbox", "--disable-gpu"]}, fp)
+        cmd = [
+            mmdc,
+            "-q",
+            "-i",
+            mmd,
+            "-o",
+            out,
+            "-s",
+            str(MERMAID_SCALE),
+            "-b",
+            "white",
+            "-c",
+            cfg,
+            "-p",
+            pp,
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out):
+        print("导出 Mermaid 图失败：", r.stderr.strip()[-500:], file=sys.stderr)
+        return False
+    print("导出了", os.path.relpath(out, ROOT))
+    return True
+
+
+def png_size(path):
+    with open(path, "rb") as fp:
+        head = fp.read(24)
+    return struct.unpack(">II", head[16:24])
+
+
+def _mermaid_png(src):
+    """按源码哈希找（或导出）PNG，返回（路径, 缩放比例, 宽 pt）；导不出来返回 None。"""
+    # 哈希算源码加渲染配置：改了源码或配置都会重新导出
+    key = src + json.dumps(MERMAID_CONFIG, sort_keys=True)
+    name = "mermaid-{}.png".format(hashlib.sha256(key.encode("utf-8")).hexdigest()[:12])
+    path = os.path.join(FIGS, name)
+    USED_FIGS.add(name)
+    if not os.path.exists(path):
+        os.makedirs(FIGS, exist_ok=True)
+        if not export_mermaid(src, path):
+            return None
+    w, h = png_size(path)
+    wpt, hpt = w / MERMAID_SCALE * 0.75, h / MERMAID_SCALE * 0.75  # 1 CSS 像素 = 0.75 pt
+    k = min(1.0, 450 / wpt, 600 / hpt)  # 版心约 160 mm 宽；太高的图也压一压，留出图题
+    return path, k, wpt
+
+
+def mermaid(src):
+    """Mermaid 代码块换成导出的图；缩到版心以内，小图不放大。
+    流程图缩得太小（不到 0.65 倍）时，换个方向（LR 和 TB 互换）再导出一份，哪个字大用哪个。"""
+    best = _mermaid_png(src)
+    if best is None:
+        return f"#mermaid-box({tstr(src)})\n"
+    m = re.match(r"\s*(flowchart|graph)\s+(LR|TB|TD)\b", src)
+    if best[1] < 0.65 and m:
+        flip = "TB" if m.group(2) == "LR" else "LR"
+        alt = _mermaid_png(src[: m.start(2)] + flip + src[m.end(2) :])
+        if alt and alt[1] > best[1]:
+            best = alt
+    path, k, wpt = best
+    rel = "/" + os.path.relpath(path, ROOT).replace(os.sep, "/")
+    img = f"image({tstr(rel)}, width: {wpt * k:.0f}pt)"
+    return f"#block(width: 100%, above: 1em, below: 0.6em, align(center, {img}))\n"
+
+
 def convert(md):
     lines = md.replace("\r\n", "\n").split("\n")
     out, i = [], 0
@@ -346,7 +461,7 @@ def convert(md):
             i += 1
             src = "\n".join(body)
             if lang == "mermaid":
-                out.append(f"#mermaid-box({tstr(src)})\n")
+                out.append(mermaid(src))
             else:
                 out.append("#raw(block: true, {}{})\n".format(f"lang: {tstr(lang)}, " if lang else "", tstr(src)))
             continue
@@ -458,6 +573,8 @@ def main():
     ap.add_argument("--typ-only", action="store_true", help="只生成 Typst 源文件")
     ap.add_argument("--out", default=os.path.join(HERE, "天枢设计文档.pdf"))
     ap.add_argument("--version", default="v0.9 初稿")
+    ap.add_argument("--with-commit", action="store_true", help="封面底下写生成时的提交号（内部版本；给老师的版本不写）")
+    ap.add_argument("--prune", action="store_true", help="删掉 docs/paper/figs 里不再用到的 Mermaid 图")
     args = ap.parse_args()
 
     build = os.path.join(HERE, "build")
@@ -475,12 +592,20 @@ def main():
     with open(os.path.join(build, "body.typ"), "w", encoding="utf-8") as fp:
         fp.write('// 由 docs/paper/build.py 生成，不要手改\n#import "../main.typ": *\n\n' + "\n".join(parts))
     print("章节：已有 {}；占位 {}".format(have, missing or "无"))
+    stale = sorted(set(os.path.basename(f) for f in glob.glob(os.path.join(FIGS, "mermaid-*.png"))) - USED_FIGS)
+    for f in stale:
+        if args.prune:
+            os.remove(os.path.join(FIGS, f))
+    if stale:
+        print(("删掉了" if args.prune else "不再用到的 Mermaid 图（--prune 删掉）："), " ".join(stale))
     if args.typ_only:
         return 0
     typst = shutil.which("typst") or "/usr/local/bin/typst"
-    commit = git("rev-parse", "--short", "HEAD")
-    if git("status", "--porcelain", "--", "docs"):
-        commit += "（docs 有未提交改动）"
+    commit = ""
+    if args.with_commit:
+        commit = git("rev-parse", "--short", "HEAD")
+        if git("status", "--porcelain", "--", "docs"):
+            commit += "（docs 有未提交改动）"
     today = datetime.date.today()
     cmd = [
         typst,
