@@ -191,12 +191,29 @@ def tstr(s):
 
 INLINE = re.compile(
     r"(?P<code>`+)(?P<codebody>.+?)(?P=code)"
+    r"|!\[(?P<ialt>[^\]]*)\]\((?P<isrc>[^)\s]+)\)"
     r"|\$(?P<math>[^$\s][^$]*?)\$"
     r"|\[(?P<ltext>[^\]]+)\]\((?P<lurl>[^)\s]+)\)"
     r"|\*\*(?P<bold>.+?)\*\*"
     r"|(?<![\w*])\*(?P<em>[^*\s][^*]*?)\*(?!\w)"
     r"|<br\s*/?>"
 )
+
+
+CUR_DIR = DOCS  # 正在转换的 Markdown 所在目录，图片的相对路径按它算
+
+
+def image(src, alt):
+    """图片排成带图题的 figure；路径换成相对仓库根目录的绝对路径（typst --root 是仓库根目录）。"""
+    if re.match(r"https?://", src):
+        return f"【图：{esc(alt)}（外部图片 {esc(src)}，PDF 里不显示）】"
+    path = os.path.normpath(os.path.join(CUR_DIR, src))
+    if not os.path.exists(path):
+        return f"【缺图：{esc(os.path.relpath(path, ROOT))}】"
+    rel = "/" + os.path.relpath(path, ROOT).replace(os.sep, "/")
+    # 不用 figure 的自动图题：文档自己在图下面写“图 8.2 …”，alt 只作替代文字
+    img = f"image({tstr(rel)}, width: 92%, alt: {tstr(alt)})"
+    return f"#block(width: 100%, above: 1em, below: 0.6em, align(center, {img}))"
 
 
 def inline(s):
@@ -208,6 +225,8 @@ def inline(s):
             if len(m.group("code")) == 1 or True:
                 body = body.strip() if body.startswith(" ") and body.endswith(" ") else body
             out.append("#raw({})".format(tstr(body.replace("\\|", "|"))))
+        elif m.group("isrc") is not None:
+            out.append(image(m.group("isrc"), m.group("ialt")))
         elif m.group("math") is not None:
             out.append("${}$".format(tex2typ(m.group("math"))))
         elif m.group("ltext") is not None:
@@ -444,6 +463,8 @@ def main():
     parts, have, missing = [], [], []
     for n, title, desc, owner, f in chapters():
         if f:
+            global CUR_DIR
+            CUR_DIR = os.path.dirname(f)
             parts.append("// ---- {}\n{}".format(os.path.relpath(f, ROOT), convert(open(f, encoding="utf-8").read())))
             have.append(n)
         else:
