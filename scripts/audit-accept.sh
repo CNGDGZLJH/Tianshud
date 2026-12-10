@@ -1,12 +1,13 @@
 #!/bin/bash
 # 审计哈希链与能力表校验的端到端验收（规划书第 8 章验收第 1、2 条，8.5 节哈希链）。
 # 在 openEuler 上以 root 从仓库根目录运行：bash scripts/audit-accept.sh
-# 用自己的 socket 和 data_dir（run/audit-accept/），只停自己起的 tianshud；
+# 用自己的 socket 和 data_dir（/var/tmp/tianshu-audit-accept/，不写进仓库，免得
+# root 跑完留下的 700 目录让普通用户的 go vet ./... 读不了），只停自己起的 tianshud；
 # 和别人共用一台机器时用 flock 包住，免得几个 tianshud 同时用 cgroup 根下的 a-N。
 set -u
 ROOT=$(pwd)
 export PATH=/usr/local/go/bin:$HOME/.local/go/bin:$PATH
-R=$ROOT/run/audit-accept; rm -rf $R; mkdir -p $R
+R=/var/tmp/tianshu-audit-accept; rm -rf $R; mkdir -p $R
 echo "== 系统"; cat /etc/openEuler-release; uname -r
 echo "== 单元测试（root，带真 bwrap）"
 TIANSHU_TEST_BWRAP=1 go test -count=1 ./internal/policy ./internal/obs ./internal/api ./cmd/tsctl ./cmd/tianshud 2>&1 | tail -6

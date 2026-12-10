@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 
 PORT=${PORT:-8911}
 SOCK=${SOCK:-/run/tianshu/chaos.sock}
-DATA=${DATA:-run/chaos-data}
+DATA=${DATA:-/var/tmp/tianshu-chaos-data}
 export TIANSHU_SOCK=$SOCK
 [ "$(id -u)" = 0 ] || { echo "要用 root 运行（注入要改 cgroup、发信号）"; exit 2; }
 [ -x bin/tianshud ] && [ -x bin/tsctl ] || { echo "先 make build"; exit 2; }
