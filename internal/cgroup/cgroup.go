@@ -204,6 +204,22 @@ func (m *Manager) Freeze(name string, on bool) error {
 	}
 }
 
+// Frozen 读 cgroup.events 的 frozen 字段：1 表示整组已被冻结。
+// 退出的 Agent 组可能已被删除，此时返回 os.ErrNotExist，调用方按"未知"处理。
+func (m *Manager) Frozen(name string) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(m.Root, name, "cgroup.events"))
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(line, " ")
+		if ok && k == "frozen" {
+			return strings.TrimSpace(v) == "1", nil
+		}
+	}
+	return false, fmt.Errorf("frozen not in %s/cgroup.events", name)
+}
+
 // Kill 向组内全部进程发 SIGKILL。优先用 cgroup.kill（5.14+，原子且覆盖 fork 竞态），
 // 老内核退化为逐个 kill。
 func (m *Manager) Kill(name string) error {

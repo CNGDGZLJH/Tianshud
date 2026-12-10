@@ -200,3 +200,71 @@ func TestTaskProgramWorkdirInheritance(t *testing.T) {
 		t.Fatalf("child=%+v observed=%q err=%v", a, data, err)
 	}
 }
+
+// 3.4 节：Spawn 显式注入 TIANSHU_SOCK，Agent 不必依赖 daemon 的环境继承。
+func TestSpawnInjectsSocketEnv(t *testing.T) {
+	m, _ := newTestManager(t)
+	sock := filepath.Join(t.TempDir(), "tianshud.sock")
+	m.SetSocket(sock)
+	dir := t.TempDir()
+	a, err := m.Spawn(SpawnRequest{Role: "worker", Workdir: dir,
+		Cmd: []string{"sh", "-c", `printf '%s|%s' "$TIANSHU_AGENT_ID" "$TIANSHU_SOCK" > env.txt`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, a.ID, acb.Exited, 3*time.Second)
+	data, err := os.ReadFile(filepath.Join(dir, "env.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := a.ID + "|" + sock; string(data) != want {
+		t.Fatalf("子进程环境 = %q，期望 %q", data, want)
+	}
+}
+
+// 外部 freeze（chaos hang）必须被采样发现并转 FAILED(hang)，交给监督者重启。
+func TestUpdateUsageDetectsExternalHang(t *testing.T) {
+	m, _ := newTestManager(t)
+	a, err := m.Spawn(SpawnRequest{Role: "worker", Cmd: []string{"sleep", "30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 不经过 Manager.Suspend，直接冻结，模拟 tsctl chaos hang。
+	if err := m.cg.Freeze(a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	m.UpdateUsage(a.ID)
+	failed := acb.Failed
+	got := waitState(t, m, a.ID, failed, 2*time.Second)
+	if got.ExitReason != "hang" {
+		t.Fatalf("挂死原因 = %q，期望 hang", got.ExitReason)
+	}
+	// 重复采样不应把已经 FAILED 的记录再动一次。
+	m.UpdateUsage(a.ID)
+	if again, _ := m.Get(a.ID); again.State != acb.Failed {
+		t.Fatalf("重复采样后状态 = %s", again.State)
+	}
+}
+
+// 正常 Suspend 走的是 freeze→Transit(SUSPENDED)，采样协程不能误判成 hang。
+func TestSuspendIsNotMistakenForHang(t *testing.T) {
+	m, _ := newTestManager(t)
+	a, err := m.Spawn(SpawnRequest{Role: "worker", Cmd: []string{"sleep", "30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Suspend(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.UpdateUsage(a.ID)
+	got, err := m.Get(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != acb.Suspended {
+		t.Fatalf("挂起后的状态 = %s，期望 SUSPENDED", got.State)
+	}
+	if err := m.Resume(a.ID); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+}

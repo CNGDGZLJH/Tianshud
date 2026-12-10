@@ -95,6 +95,8 @@ func runContext(parent context.Context, cfgPath string, inputs []string) error {
 	}
 
 	lc := lifecycle.NewManager(st, cgm)
+	// Agent 通过这个 socket 回来调模型/工具/通信；显式注入，不靠环境变量继承。
+	lc.SetSocket(cfg.Socket)
 	if err := lc.EnableExitRecords(filepath.Join(cfg.DataDir, "exits")); err != nil {
 		return err
 	}
