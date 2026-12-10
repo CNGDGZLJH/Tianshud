@@ -46,3 +46,7 @@ configs/local*.yaml
 *.swp
 .DS_Store
 bpf/build/
+
+# 设计文档 PDF（make paper 生成，可重现）
+docs/paper/build/
+docs/paper/*.pdf
