@@ -34,6 +34,7 @@ for p in (ROOT / "sdk" / "python", ROOT / "bench", HERE):
 
 from check import check_report  # noqa: E402
 from collect import COLUMNS  # noqa: E402
+from roles import question_text  # noqa: E402
 
 import tianshu  # noqa: E402
 
@@ -116,7 +117,7 @@ def run(args) -> dict:
             {
                 "id": run_id,
                 "role": "coordinator",
-                "prompt": f"【任务：{task['id']}】\n分析问题：{task['question']}",
+                "prompt": question_text(task),
                 "est": timeout / 10,
                 "program": [sys.executable, str(HERE / "agents" / "coordinator.py")],
                 "workdir": str(work),

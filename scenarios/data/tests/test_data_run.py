@@ -4,6 +4,7 @@
 import csv
 import importlib.util
 import io
+import json
 import sys
 import tempfile
 import threading
@@ -31,6 +32,8 @@ def load(name: str, path: Path):
 
 run = load("data_run", DATA / "run.py")
 sys.path.insert(0, str(DATA))  # agents/common.py 要能 import roles
+from roles import question_text  # noqa: E402
+
 agents_common = load("data_agents_common", DATA / "agents" / "common.py")
 
 TASKS = sorted(p.name for p in (DATA / "tasks").iterdir())
@@ -117,7 +120,9 @@ def test_view_layout_matches_b0(daemon, tmp_path):
         if a["role"] == "analyst":
             assert msgs[1]["content"] == desc and "【子问题：" in msgs[2]["content"]
         if a["role"] == "reporter":
-            assert msgs[1]["content"].startswith("【任务：data-003】\n分析问题：")
+            # 和 B0 一样用 roles.question_text：题面带上预设的几个方面
+            task = json.loads((DATA / "tasks" / "data-003" / "task.json").read_text(encoding="utf-8"))
+            assert msgs[1]["content"] == question_text(task)
             subs = [m["content"] for m in msgs[2:] if m["content"].startswith("子问题 ")]
             assert [s.split("：", 1)[0] for s in subs] == [f"子问题 {k}" for k in range(1, len(subs) + 1)]
 
@@ -145,3 +150,12 @@ def test_msg_bytes_handles_only(daemon, tmp_path):
     n = sum(1 for a in st.agents.values() if a["role"] == "analyst")
     assert 0 < int(row["msg_bytes"]) < len(desc.encode())
     assert int(row["msg_bytes"]) < n * len(desc.encode()) / 10
+
+
+def test_question_lists_every_subquestion():
+    """评分按预设子问题的数字判，题面必须把每个子问题都列出来（12.10 E2 成功率口径）。"""
+    for d in sorted((DATA / "tasks").iterdir()):
+        task = json.loads((d / "task.json").read_text(encoding="utf-8"))
+        q = question_text(task)
+        assert q.startswith(f"【任务：{task['id']}】\n分析问题：{task['question']}")
+        assert all(f"{k}. {sq}" in q for k, sq in enumerate(task["subquestions"], 1)), task["id"]

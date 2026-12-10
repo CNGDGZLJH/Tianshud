@@ -61,6 +61,22 @@ def sub_tag(k: int) -> str:
     return f"【子问题：{k}】"
 
 
+def question_text(task: dict) -> str:
+    """Coordinator 和 Reporter 看到的分析问题。天枢版（run.py）和 B0 都用它，两边一字不差。
+
+    题面附上任务预设的子问题，作为「要回答的几个方面」（12.10 决定，docs/decisions.md）：评分按这些子问题的
+    数字判，只给一句大问题时模型自己拆的子问题常常对不上，成功率量的是「拆得巧不巧」而不是算得对不对，
+    E2 各档之间的差别会被这个噪声淹没。Coordinator 仍负责把这几个方面分派给 Analyst。
+    """
+    text = f"{task_tag(task['id'])}\n分析问题：{task['question']}"
+    subs = task.get("subquestions") or []
+    if subs:
+        text += "\n需要回答的几个方面（每一项都要算出具体数字）：\n" + "\n".join(
+            f"{k}. {s}" for k, s in enumerate(subs, 1)
+        )
+    return text
+
+
 def parse_subquestions(text: str) -> list[str]:
     """从 Coordinator 的回复里取子问题列表。
 

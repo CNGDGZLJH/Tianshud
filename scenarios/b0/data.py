@@ -41,7 +41,16 @@ from check import check_report  # noqa: E402
 from collect import COLUMNS  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Send  # noqa: E402
-from roles import MAX_STEPS, NO_RESULT, ROLE_PROMPTS, ROLE_TOOLS, parse_subquestions, sub_tag, task_tag  # noqa: E402
+from roles import (  # noqa: E402
+    MAX_STEPS,
+    NO_RESULT,
+    ROLE_PROMPTS,
+    ROLE_TOOLS,
+    parse_subquestions,
+    question_text,
+    sub_tag,
+    task_tag,
+)
 
 from b0.agent import Agent, Mail, StepLimitError  # noqa: E402
 from b0.hosttools import ToolError  # noqa: E402
@@ -80,7 +89,7 @@ class Team:
     def coordinator(self, state: State) -> dict:
         me = self.new_agent("coordinator", "coordinator")
         me.add("user", self.data_desc)
-        me.add("user", f"{self.tag}\n分析问题：{self.task['question']}")
+        me.add("user", question_text(self.task))
         text, _ = me.think(ROLE_TOOLS["coordinator"], MAX_STEPS)
         subs = parse_subquestions(text)
         if not subs:
@@ -110,7 +119,7 @@ class Team:
 
     def reporter(self, state: State) -> dict:
         me = self.new_agent("reporter", "reporter")
-        me.add("user", f"{self.tag}\n分析问题：{self.task['question']}")
+        me.add("user", question_text(self.task))
         for f in sorted(state.get("findings") or [], key=lambda f: f["k"]):
             m = me.add("user", f"子问题 {f['k']}：{f['sub']}\n{f['text']}")
             self.msg_bytes += len(m["content"].encode())  # Analyst → Reporter 的结论
