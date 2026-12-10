@@ -20,3 +20,12 @@ func TestAdmissionCapacity(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentMemMaxIgnoresEstimate(t *testing.T) {
+	if got := agentMemMax(&sched.Task{Demand: sched.Resources{Mem: 2000}, MemEstimated: true}); got != 0 {
+		t.Fatalf("估计的需求不应设 memory.max：%d", got)
+	}
+	if got := agentMemMax(&sched.Task{Demand: sched.Resources{Mem: 300}}); got != 300 {
+		t.Fatalf("显式需求应原样作为 memory.max：%d", got)
+	}
+}

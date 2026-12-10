@@ -324,7 +324,7 @@ func taskStarter(lc *lifecycle.Manager, bind func(string, string),
 		if len(argv) == 0 {
 			argv = []string{"sleep", fmt.Sprintf("%g", t.Est)}
 		}
-		quota := acb.Quota{MemMax: int64(t.Demand.Mem)}
+		quota := acb.Quota{MemMax: agentMemMax(t)}
 		if len(weights) > 0 && weights[0] != nil {
 			quota.CPUWeight = weights[0](t)
 		}
@@ -387,4 +387,13 @@ func taskMemoryPeak(lc *lifecycle.Manager, id string) int64 {
 		return 0
 	}
 	return a.Usage.MemPeak
+}
+
+// agentMemMax 是任务 Agent 的 memory.max：只取调用方显式声明的内存需求。
+// 按角色历史估出来的需求只参与准入，不设硬上限（0 表示不限）。
+func agentMemMax(t *sched.Task) int64 {
+	if t.MemEstimated {
+		return 0
+	}
+	return int64(t.Demand.Mem)
 }

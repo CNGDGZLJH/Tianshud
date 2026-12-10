@@ -32,3 +32,22 @@ func TestRoleEstimateCompletionFailureKeepsReservation(t *testing.T) {
 		t.Fatalf("终态落盘失败后不应放行后继: %v", started)
 	}
 }
+
+// 角色估计只填进准入需求并打上标记；调用方显式声明的内存需求保持原值、不打标记。
+func TestRoleEstimateMemoryOnlyForAdmission(t *testing.T) {
+	s := New(Resources{CPU: 4, Mem: 1 << 30}, nil)
+	s.UseRoleEstimates(map[string]RoleEstimate{"coder": {Seconds: 1, MemoryBytes: 1000}}, nil)
+	est := &Task{ID: "est", Role: "coder"}
+	own := &Task{ID: "own", Role: "coder", Demand: Resources{Mem: 300}}
+	for _, task := range []*Task{est, own} {
+		if err := s.Submit(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if est.Demand.Mem != 2000 || !est.MemEstimated {
+		t.Fatalf("估计的需求=%v 标记=%v", est.Demand.Mem, est.MemEstimated)
+	}
+	if own.Demand.Mem != 300 || own.MemEstimated {
+		t.Fatalf("显式需求=%v 标记=%v", own.Demand.Mem, own.MemEstimated)
+	}
+}

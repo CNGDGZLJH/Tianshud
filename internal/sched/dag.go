@@ -65,6 +65,10 @@ type Task struct {
 	// AgentID 是 RUNNING 任务对应的 Agent（onStart 回调回填）。
 	AgentID  string    `json:"agent_id,omitempty"`
 	Enqueued time.Time `json:"enqueued"`
+	// MemEstimated 表示 Demand.Mem 是按角色历史峰值估出来的（调用方没声明）。估计只用于准入，
+	// 不作为 Agent 的 memory.max：同一角色的任务内存差别可能很大，拿估计当硬上限会把大任务 OOM 杀掉。
+	// 可缺省新增字段。
+	MemEstimated bool `json:"mem_estimated,omitempty"`
 }
 
 // 式 4.2 的常数。
@@ -160,6 +164,7 @@ func (s *Sched) Submit(t *Task) error {
 	if peak := s.roleEst[t.Role].MemoryBytes; t.Demand.Mem == 0 && peak > 0 {
 		// 仅在未声明内存需求时使用历史估计，保留余量应对峰值变化。
 		t.Demand.Mem = math.Ceil(2 * peak)
+		t.MemEstimated = true
 	}
 	t.State = Pending
 	if s.allDepsDoneLocked(t) {
