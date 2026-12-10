@@ -138,7 +138,7 @@ def test_e1_records_queue_and_step_timings(daemon, tmp_path, monkeypatch):
     for path in traces:
         trace = json.loads(path.read_text(encoding="utf-8"))
         actual[trace["node"]] = len(trace["steps"])
-        assert int(path.with_suffix(".queue").read_text(encoding="utf-8")) >= 0
+        assert int(path.with_suffix(".submit_to_start").read_text(encoding="utf-8")) >= 0
         assert all(step["llm_ms"] >= 0 and step["tool_ms"] >= 0 for step in trace["steps"])
     assert actual == expected
 
