@@ -73,7 +73,7 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 		return Result{}, ErrInputNotAssigned
 	}
 	pkg := ""
-	for _, p := range []string{"humanize", "toolz"} {
+	for _, p := range swePackages {
 		if i, e := os.Stat(filepath.Join(d, p)); e == nil && i.IsDir() {
 			pkg = p
 			break
@@ -187,7 +187,11 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 
 var _ Runner = (*WorkspaceRunner)(nil)
 
-var sourceFile = regexp.MustCompile(`^(humanize|toolz)/[a-zA-Z0-9_]+\.py$`)
+// swePackages 是场景一三个仓库的包目录（scenarios/swe/repos）。12.10 之前漏了 inflection，
+// 它的 3 个任务在 M1 执行器下一律被拒（附录 B.2 要求场景一 20 个以上任务都能跑完）。
+var swePackages = []string{"humanize", "toolz", "inflection"}
+
+var sourceFile = regexp.MustCompile(`^(humanize|toolz|inflection)/[a-zA-Z0-9_]+\.py$`)
 
 func validPatch(patch, pkg string) bool {
 	lines := strings.Split(patch, "\n")
