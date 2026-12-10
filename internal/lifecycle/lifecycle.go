@@ -6,8 +6,10 @@ package lifecycle
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -38,6 +40,12 @@ type Manager struct {
 	killed    map[string]string // Kill 与 watch 的会合标记
 	recvWaits map[string]*recvWait
 	waiters   map[string]map[chan struct{}]bool
+	// sock 是 tianshud 的 Unix socket 路径，Spawn/Restart 显式写进 Agent 的
+	// TIANSHU_SOCK（3.4 节），不再依赖 daemon 环境变量恰好带了这个值。
+	sock string
+	// suspending 标记"正在走 Suspend 流程"：Freeze 成功到 Transit(SUSPENDED)
+	// 之间有一小段窗口，采样协程看到 frozen=1 不能误判成外部挂死。
+	suspending map[string]bool
 
 	// OnFailed 是 supervisor 钩子（非零退出时异步调用）。
 	OnFailed func(id, reason string)
@@ -46,15 +54,53 @@ type Manager struct {
 func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
 	return &Manager{
 		store: st, cg: cg,
-		acbs:      map[string]*acb.ACB{},
-		cmds:      map[string]*exec.Cmd{},
-		adopted:   map[string]bool{},
-		oomBase:   map[string]int64{},
-		gens:      map[string]int{},
-		killed:    map[string]string{},
-		recvWaits: map[string]*recvWait{},
-		waiters:   map[string]map[chan struct{}]bool{},
+		acbs:       map[string]*acb.ACB{},
+		cmds:       map[string]*exec.Cmd{},
+		adopted:    map[string]bool{},
+		oomBase:    map[string]int64{},
+		gens:       map[string]int{},
+		killed:     map[string]string{},
+		recvWaits:  map[string]*recvWait{},
+		waiters:    map[string]map[chan struct{}]bool{},
+		suspending: map[string]bool{},
 	}
+}
+
+// SetSocket 记录 tianshud 自己监听的 Unix socket。Spawn/Restart 会把它显式
+// 写进子进程的 TIANSHU_SOCK，Agent SDK 因此不再依赖 daemon 的环境变量。
+func (m *Manager) SetSocket(path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sock = path
+}
+
+// agentEnv 组装 Agent 进程的环境：继承 daemon 环境，但显式覆盖
+// TIANSHU_AGENT_ID 与 TIANSHU_SOCK（3.4 节）。
+func (m *Manager) agentEnv(id string) []string {
+	kv := []string{"TIANSHU_AGENT_ID=" + id}
+	if m.sock != "" {
+		kv = append(kv, "TIANSHU_SOCK="+m.sock)
+	}
+	return replaceEnv(os.Environ(), kv...)
+}
+
+// replaceEnv 先剔除 base 里与 kv 同名的变量再追加。getenv 只取第一个匹配，
+// 若直接 append 而 daemon 环境里已有 TIANSHU_SOCK，子进程读到的仍是旧值。
+func replaceEnv(base []string, kv ...string) []string {
+	drop := make(map[string]bool, len(kv))
+	for _, e := range kv {
+		if k, _, ok := strings.Cut(e, "="); ok {
+			drop[k] = true
+		}
+	}
+	out := make([]string, 0, len(base)+len(kv))
+	for _, e := range base {
+		if k, _, ok := strings.Cut(e, "="); ok && drop[k] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, kv...)
 }
 
 // SpawnRequest 描述一次 Agent 创建。
@@ -132,35 +178,49 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 
 	cmd, err := m.agentCommand(id, 0, req.Cmd)
 	if err != nil {
+		_ = m.cg.Remove(id)
 		return nil, err
 	}
 	cmd.Dir = req.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
-	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
-	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
+	// 3.4 节：显式写 TIANSHU_AGENT_ID 与 TIANSHU_SOCK，不依赖 daemon 环境恰好带了 socket
+	cmd.Env = m.agentEnv(id)
 	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
 		cmd.Stderr = os.Stderr
 	}
 	base, err := m.cg.OOMKills(id)
 	if err != nil {
+		_ = m.cg.Remove(id)
 		return nil, err
 	}
-	m.oomBase[id] = base
-	if err := cmd.Start(); err != nil {
-		_ = m.cg.Remove(id)
-		return nil, fmt.Errorf("spawn: start: %w", err)
-	}
 
+	// 先登记 ACB 再启动进程：子进程一起来就可能通过 TIANSHU_SOCK 请求 daemon，
+	// 那时 API 必须能在 m.acbs 里查到它，否则新生儿会收到 404 或读到空记录。
 	now := time.Now()
 	a := &acb.ACB{
 		ID: id, Parent: req.Parent, Role: req.Role,
 		State: acb.New, Created: now, Updated: now,
-		CgroupPath: m.cg.Root + "/" + id, PID: cmd.Process.Pid,
-		Sandbox: acb.Sandbox{Level: req.SandboxLevel},
-		Quota:   req.Quota, Policy: req.Policy,
+		CgroupPath: m.cg.Root + "/" + id,
+		Sandbox:    acb.Sandbox{Level: req.SandboxLevel},
+		Quota:      req.Quota, Policy: req.Policy,
 		Cmdline: req.Cmd, Workdir: req.Workdir, TaskID: req.TaskID,
 	}
+	m.oomBase[id] = base
 	m.acbs[id] = a
+	if err := m.store.PutACB(a); err != nil {
+		delete(m.acbs, id)
+		delete(m.oomBase, id)
+		_ = m.cg.Remove(id)
+		return nil, fmt.Errorf("spawn: 登记 ACB %s: %w", id, err)
+	}
+	if err := cmd.Start(); err != nil {
+		// 启动失败也要留下一条可审计的终态，不能让 NEW 记录永远悬着。
+		_ = m.transitLocked(a, acb.Exited, "spawn-failed")
+		_ = m.cg.Remove(id)
+		return nil, fmt.Errorf("spawn: start: %w", err)
+	}
+
+	a.PID = cmd.Process.Pid
 	m.cmds[id] = cmd
 	m.gens[id]++
 	if err := m.transitLocked(a, acb.Ready, "spawn"); err != nil {
@@ -275,14 +335,20 @@ func (m *Manager) Suspend(id string) error {
 		m.mu.Unlock()
 		return nil
 	}
+	// 冻结到迁移之间让采样协程别把这次 freeze 当成外部挂死。
+	m.suspending[id] = true
 	m.mu.Unlock()
 
 	if err := m.cg.Freeze(id, true); err != nil {
+		m.mu.Lock()
+		delete(m.suspending, id)
+		m.mu.Unlock()
 		return fmt.Errorf("suspend: %w", err)
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.suspending, id)
 	if err := m.transitLocked(m.acbs[id], acb.Suspended, "suspend"); err != nil {
 		_ = m.cg.Freeze(id, false) // 状态机不允许（比如刚变成 EXITED），回滚 freeze
 		return err
@@ -390,8 +456,8 @@ func (m *Manager) Restart(id string) error {
 	}
 	cmd.Dir = a.Workdir
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(f.Fd())}
-	// 3.4 节：环境变量里给 Agent 自己的 ID（socket 路径 TIANSHU_SOCK 从 tianshud 的环境继承）
-	cmd.Env = append(os.Environ(), "TIANSHU_AGENT_ID="+id)
+	// 3.4 节：显式写 TIANSHU_AGENT_ID 与 TIANSHU_SOCK（重启路径与 Spawn 保持一致）
+	cmd.Env = m.agentEnv(id)
 	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
 		cmd.Stderr = os.Stderr
 	}
@@ -493,17 +559,21 @@ func (m *Manager) List() []*acb.ACB {
 	return out
 }
 
-// UpdateUsage 从 cgroup 采样写回 ACB；发现 oom_kill 增量则按表 3.2 置 FAILED(oom)。
+// UpdateUsage 从 cgroup 采样写回 ACB；发现 oom_kill 增量则按表 3.2 置 FAILED(oom)，
+// 发现"被冻结但不是我们挂起的"则置 FAILED(hang) 交给监督者。
 // tianshud 的 1 秒 ticker 调用（第 8 章 obs 的雏形）。
 func (m *Manager) UpdateUsage(id string) {
 	st, err := m.cg.Stats(id)
 	if err != nil {
 		return
 	}
+	// 组已被删除（Agent 已回收）时这里是 ErrNotExist，按"没冻结"处理。
+	frozen, ferr := m.cg.Frozen(id)
+
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	a, ok := m.acbs[id]
 	if !ok || a.State == acb.Exited {
+		m.mu.Unlock()
 		return
 	}
 	// 接管的进程不是当前 daemon 的子进程。组清空后内核无法再提供 wait 状态。
@@ -520,11 +590,31 @@ func (m *Manager) UpdateUsage(id string) {
 		if err := m.transitLocked(a, acb.Exited, reason); err == nil {
 			delete(m.adopted, id)
 		}
+		m.mu.Unlock()
 		return
 	}
 	a.Usage.CPUUsec = st.CPUUsec
 	a.Usage.MemPeak = st.MemPeak
 	_ = m.store.PutACB(a)
+	// 冻结但没有走 Suspend 流程：外部（chaos hang、人工 freeze）把 Agent 挂死了。
+	// SUSPENDED / FAILED 已有归属，NEW 还没有进程可挂，都不算。
+	hang := ferr == nil && frozen && !m.suspending[id] &&
+		a.State != acb.Suspended && a.State != acb.Failed &&
+		acb.CanTransit(a.State, acb.Failed)
+	m.mu.Unlock()
+
+	if !hang {
+		return
+	}
+	if err := m.Transit(id, acb.Failed, "hang"); err != nil {
+		slog.Warn("lifecycle: 标记挂死失败", "agent", id, "err", err)
+		return
+	}
+	slog.Warn("lifecycle: 检测到 Agent 被冻结（hang），转 FAILED 交监督者", "agent", id)
+	if m.OnFailed != nil {
+		fn := m.OnFailed
+		go fn(id, "hang")
+	}
 }
 
 // RestoreStep 在启动下一代进程前持久化监督树选定的检查点步号。

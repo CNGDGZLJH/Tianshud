@@ -47,6 +47,11 @@ configs/local*.yaml
 .DS_Store
 bpf/build/
 
+# 收尾验收产生的日志与覆盖率文件（本地证据，不入库）
+closeout-*.log
+closeout-*.cover
+daemon-socket-retest.log
+e1-timing-closeout.log
 # 设计文档 PDF（make paper 生成，可重现）
 docs/paper/build/
 docs/paper/*.pdf

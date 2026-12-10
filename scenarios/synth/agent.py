@@ -139,7 +139,7 @@ def main(argv=None) -> int:
         return 2
     if timing_dir:
         agent_id = os.environ["TIANSHU_AGENT_ID"]
-        sampled = Path(timing_dir, f"{agent_id}.queue")
+        sampled = Path(timing_dir, f"{agent_id}.submit_to_start")
         try:
             with sampled.open("x", encoding="utf-8") as stream:
                 stream.write(str(entered - int(argv[2])))

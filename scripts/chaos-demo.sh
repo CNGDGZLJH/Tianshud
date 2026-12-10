@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 
 PORT=${PORT:-8911}
 SOCK=${SOCK:-/run/tianshu/chaos.sock}
-DATA=${DATA:-run/chaos-data}
+DATA=${DATA:-/var/tmp/tianshu-chaos-data}
 export TIANSHU_SOCK=$SOCK
 [ "$(id -u)" = 0 ] || { echo "要用 root 运行（注入要改 cgroup、发信号）"; exit 2; }
 [ -x bin/tianshud ] && [ -x bin/tsctl ] || { echo "先 make build"; exit 2; }
@@ -78,7 +78,9 @@ if [ "$(field "$V" RESTARTS)" -ge 1 ] && [ "$(field "$V" PID)" != "$P" ]; then o
 bystanders
 
 echo; echo "== 2. oom：memory.max 改成当前用量的一半"
-V=$(spawn "python3 -c 'import time; b = b\"x\" * (200 << 20); time.sleep(900)'")
+# 受害者必须持续申请内存：cgroup v2 只在“再次计费”时 OOM，把上限降到当前用量
+# 以下并不会立刻杀静置进程（2026-12-10 冻结检查就是这样漏判的）。
+V=$(spawn "python3 -c 'import time, itertools; b = []; [(b.append(b\"x\" * (4 << 20)), time.sleep(0.1)) for _ in itertools.count()]'")
 sleep 2
 OUT=$(bin/tsctl chaos oom "$V"); echo "  $OUT"
 sleep 2

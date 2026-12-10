@@ -42,7 +42,7 @@ sudo "$TIANSHU_BENCH_PYTHON" -u \
 
 ## 2026-12-08 E1 分段补测结果
 
-seed 2～5 的 64 组全部 `status=ok`、`success=1`；1920 个任务全部完成，无最终失败、阻塞或超时。每组 `timed_tasks` 和 `queue_samples` 均等于任务数，模型和工具各 6568 个样本。同一种子及任务规模下，各策略的 workload 哈希和模型/工具样本数一致；计时字段均有限、非负，排队 P95 不超过总耗时。CSV 的 enforcer 与配置匹配：16 组 sched_ext，其余 48 组 noop（应用层准入仍独立生效）。
+seed 2～5 的 64 组全部 `status=ok`、`success=1`；1920 个任务全部完成，无最终失败、阻塞或超时。每组 `timed_tasks` 和 `submit_to_start_samples` 均等于任务数，模型和工具各 6568 个样本。同一种子及任务规模下，各策略的 workload 哈希和模型/工具样本数一致；计时字段均有限、非负，提交到启动 P95 不超过总耗时。CSV 的 enforcer 与配置匹配：16 组 sched_ext，其余 48 组 noop（应用层准入仍独立生效）。
 
 低内存 N=50 的 FIFO 共 13 次 OOM/重启，critical 共 7 次；admission 和 scx 无 OOM/重启。所有故障最终恢复，不能把“64 次运行失败 0 次”写成“零 OOM”。
 
@@ -69,3 +69,49 @@ sudo go test -tags itest -count=1 -cover ./internal/{acb,cgroup,lifecycle,lifecy
 2026-12-07 用户在 openEuler 真机以 root 复验：监督树覆盖率 79.7%，守护进程覆盖率 71.1%，两包均为 `ok`，没有 FAIL。本次启动已启用 PSI。socket 提交、任务完成、关闭及重启读取持久化结果连续三次通过。非 root `make check` 通过：golangci-lint 0 issues，Python 115 passed、7 skipped；连接清理回归测试通过五次竞态检测。以上测试对应提交前工作区，未作为新机从零复现记录。
 
 较早 root 全包采样：ACB 100.0%、cgroup 67.7%、生命周期 64.3%、调度 65.3%、总线 84.5%、存储 68.2%。这些数字与本次两包复验来自不同轮次；最终发布仍需在同一提交上完整复验。
+
+## 故障处理补记（2026-12-10）
+
+12 月 4 日联调提出的三个生命周期问题已修，改动都在 `internal/lifecycle/`、`internal/cgroup/` 与 `cmd/tianshud/main.go`，接口与 ACB 字段未动。
+
+1. **挂死 Agent 发现**：`cgroup.Manager.Frozen` 读 `cgroup.events` 的 `frozen`；`Manager.UpdateUsage` 每秒采样时若发现组被冻结、又不在 `Suspend` 流程里（`suspending` 标记），按表 3.2 转 `FAILED(hang)` 并触发 `OnFailed`，由监督者重启。`Suspend` 先置标记再冻结，避免把正常挂起误判成 hang；`FAILED`/`SUSPENDED`/`NEW` 不重复触发。`tsctl chaos hang` 的提示同步改成"下一个采样周期判 hang"。
+2. **Spawn 竞争**：ACB 与 SQLite 记录改为在 `cmd.Start` 之前登记，子进程一起来就能被 API 查到；`cmd.Start` 失败时把该记录收敛为 `EXITED(spawn-failed)` 并删 cgroup，不留悬空 `NEW`。
+3. **TIANSHU_SOCK**：`Manager.SetSocket` 记录 daemon 的 socket，`Spawn`/`Restart` 通过 `agentEnv` 显式注入 `TIANSHU_AGENT_ID` 与 `TIANSHU_SOCK`；`replaceEnv` 先剔除继承来的同名变量，避免 `getenv` 取到 daemon 的旧值。`cmd/tianshud/main.go` 启动时调用 `lc.SetSocket(cfg.Socket)`。
+
+验证：非 root `go test ./...` 全绿，`golangci-lint run ./...` 0 issues；非 root 下新增的 root 集成用例按约定 SKIP。真机 root 需补跑：
+
+```bash
+sudo go test -tags itest -count=1 -v ./internal/lifecycle -run 'SpawnInjectsSocketEnv|UpdateUsageDetectsExternalHang|SuspendIsNotMistakenForHang'
+```
+
+三个用例分别验证：子进程读到注入的 socket、外部 freeze 被抓成 `FAILED(hang)` 且不重复触发、正常 `Suspend` 不被误判。
+
+## !65 复审修复（2026-12-10）
+
+安南在 openEuler 上复现：常规模式（enforcer=cgroup）下同一角色前一个任务 24 MB，后一个任务被 2×24 MB 的估计写成 `memory.max`，300 MB 需求被 OOM 杀 4 次后失败。根因是 `Sched.Submit` 把角色峰值估计写进了 `Task.Demand.Mem`，而 `taskStarter` 用它填 `acb.Quota.MemMax`。
+
+现在估计与配额分离：
+
+- `Task` 新增 `EstMem`（`json:"-"`，只在内存里），`Demand.Mem` 保持客户端声明值；未声明就是 0，不再被估计覆盖。
+- 准入记账统一走 `Task.reserved()`：显式声明优先，未声明时用 `EstMem` 补 Mem 维度。`admitted` 的加/减、`Fits` 判断与 reserved 防饿死判断都改用它。
+- `applyRoleEstimate` 同时灌时长（优先级）和 `EstMem`（准入额度），`Restore` 与 `UseRoleEstimates` 都会重新应用，重启后不丢。
+- `taskStarter` 仍写 `Quota.MemMax = Demand.Mem`，因此只有显式声明 `demand.mem` 才有硬上限。
+
+测试：`internal/sched/role_estimate_mem_test.go` 覆盖"估计不进 Demand.Mem、准入仍按 EstMem 记账、显式声明不被改写"；`internal/store/role_estimates_test.go` 的恢复断言同步改成 `Demand.Mem==0 && EstMem==260`；新增 root 集成用例 `cmd/tianshud/role_mem_itest_test.go`（先 24 MB 再 300 MB，断言大任务 `memory.max` 仍是 `max` 且正常 DONE）。
+
+## 安南三条建议的落实（2026-12-10）
+
+1. **计时字段改名**：`queue_*` → `submit_to_start_*`（`bench/e1_timing.py`、`scenarios/synth/agent.py` 的样本文件名、`bench/tests/test_e1_timing.py`、`scenarios/synth/tests/test_synth.py`）。语义写进 `collect_timings` 的 docstring：量的是「客户端提交前 → agent.py 进入 main()」，含依赖等待、准入排队与解释器启动，不是调度器就绪队列等待。已归档的 `docs/notes/w4-data/E1-timing-*.csv` 与 `bench/results/e1-timing-closeout/E1/runs.csv` 只改表头、数值未动。`ready` 起点的量需要守护进程侧埋点，暂不提供，文中按限制写明。
+2. **估计与显式的优先级**：`docs/design-ch4-scheduling.md` 补一段，说明内存只有 `demand.mem` 进 `memory.max`、角色 2 倍峰值估计只补准入额度；时长相反，角色 EMA 有意覆盖显式 `est`（显式值只是提示）。代码注释同步。
+3. **收尾测试整机复跑**：新增 `make closeout`（root，跑 `^TestCloseout` 五组；缺 `psi=1` 会提示，CPU 竞争用例需 `TIANSHU_SCX_LOADER`）。真机步骤见下。
+
+```bash
+# 1) 干净环境（venv 必须是 ljh 自己的，root 建的会写不进去）
+sudo rm -rf /home/ljh/桌面/OS/tianshu-a-closeout/.venv
+make setup && make check
+
+# 2) 收尾用例：CPU 竞争那条要求运行前 /sys/kernel/sched_ext/state 是 disabled，
+#    用例自己拉起加载器。所以先只编译，不要提前挂策略。
+make scx
+sudo -E env TIANSHU_SCX_LOADER=$PWD/bin/scx_tianshu make closeout
+```

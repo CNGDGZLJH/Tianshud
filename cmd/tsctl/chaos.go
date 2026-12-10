@@ -190,14 +190,18 @@ func chaosHang(args []string) error {
 	if err != nil {
 		return err
 	}
-	v, word := "1", "冻结"
+	v := "1"
 	if *undo {
-		v, word = "0", "解冻"
+		v = "0"
 	}
 	if err := os.WriteFile(filepath.Join(a.CgroupPath, "cgroup.freeze"), []byte(v), 0); err != nil {
-		return fmt.Errorf("%s %s 的 cgroup: %w", word, id, err)
+		return fmt.Errorf("写 %s 的 cgroup.freeze: %w", id, err)
 	}
-	fmt.Printf("chaos hang %s: 已%s %s（ACB 状态不变）\n", id, word, a.CgroupPath)
+	if *undo {
+		fmt.Printf("chaos hang %s: 已解冻 %s\n", id, a.CgroupPath)
+		return nil
+	}
+	fmt.Printf("chaos hang %s: 已冻结 %s（tianshud 下一个采样周期会判 hang 转 FAILED，交监督者重启）\n", id, a.CgroupPath)
 	return nil
 }
 
