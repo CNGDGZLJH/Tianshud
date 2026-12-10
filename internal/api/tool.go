@@ -86,6 +86,11 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		t.replyError(w, id, a.Role, "", 400, "invalid", "工具请求需要有效的名称和参数")
 		return
 	}
+	if s.LC != nil {
+		if err := s.LC.AddToolCall(id); err != nil {
+			slog.Warn("记工具调用次数失败", "agent", id, "err", err)
+		}
+	}
 	if req.Name == "ctx_read" {
 		t.ctxRead(w, id, a.Role, req.Args)
 		return

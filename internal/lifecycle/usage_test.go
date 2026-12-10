@@ -33,3 +33,24 @@ func TestAddLLMUsage(t *testing.T) {
 		t.Fatalf("不存在的 Agent 应当返回 ErrNotFound，实际 %v", err)
 	}
 }
+
+func TestAddToolCall(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	m := NewManager(st, nil)
+	m.acbs["a-1"] = &acb.ACB{ID: "a-1", State: acb.Acting}
+	for range 3 {
+		if err := m.AddToolCall("a-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, err := st.GetACB("a-1"); err != nil || a.Usage.ToolCalls != 3 {
+		t.Fatalf("落盘的工具调用次数 %+v（%v），应为 3", a, err)
+	}
+	if err := m.AddToolCall("a-9"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的 Agent 应当返回 ErrNotFound，实际 %v", err)
+	}
+}

@@ -58,7 +58,8 @@
 - [ ] 12.13 组织功能冻结检查：逐条过第 3 到 8 章的验收标准。脚本 `scripts/freeze-check.sh`、记录底稿 `docs/notes/2026-12-13-功能冻结检查.md`（!68）；12.10 在 oe 上 `--quick` 第 3、7 章 9 项全过。12.13 在合入 !65 后的 main 上跑全量，第 4 章 sched_ext 几条要在刘金河的 schedx2 机器上跑（oe 是 6.6 内核）
   - [x] 12.10 全量跑了一遍（!71）：openEuler 上 17 项全过，含场景一 20/20（补上 inflection 前 17/20）、连续 20 个 L3 沙箱冷启动 0 次
   - [x] 路线三真机对照（12.10，`TestCloseoutCPUWeight`）：单 CPU 上关键任务 4.41 s → 0.46 s
-  - [ ] 还剩的缺口：第 4 章 sched_ext 与 PSI 真机对照（刘金河的 schedx2 机器）；`tsctl spawn --sandbox 3`；面板截图（oe 的 sshd 禁止端口转发，linux 上的浏览器连不到 oe 里的面板，等安南定怎么办）
+  - [x] 面板截图（12.10，`docs/notes/figs/2026-12-10-panel-*.png`）；顺带修了工具调用次数一直是 0（!75）。放进设计文档前重截一张
+  - [ ] 还剩的缺口：第 4 章 sched_ext 与 PSI 真机对照（刘金河的 schedx2 机器）；`tsctl spawn --sandbox 3`
 - [x] 网关退避重试、按后端熔断、转备用后端（5.4 节）：!59，12.07 随 !63 合入
 
 ### 第 6 章验收标准（全部打勾才算做完）
