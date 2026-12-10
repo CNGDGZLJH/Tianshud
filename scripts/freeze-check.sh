@@ -153,3 +153,14 @@ step attack-inject "8" "攻防演示二：提示词注入" -- $PY tools/attacks/
 step tool-loop "6"   "模型驱动的工具循环（SDK、LangGraph）" -- bash -c "rm -rf /tmp/tool-loop; $PY bench/accept/tool_loop.py"
 step adapters "9"    "LangGraph、AutoGen 适配器" -- bash -c "rm -rf /tmp/adapters-tools; $PY bench/accept/adapters_tools.py"
 say "全部跑完。没有脚本能自动判的几条（第 4 章 sched_ext 与 PSI 真机对照、图 4.2、面板、探针开销、攻防视频）见 docs/notes/ 里的冻结检查记录。"
+
+# 以 root 跑完，bin/ 与 bpf/build/ 里的产物属主是 root；普通用户随后 make build/make scx
+# 会因 clang 不能覆盖 root 的 .o 而失败（EPERM）。把这次生成的目录交还给调用者。
+if [[ -n ${SUDO_UID:-} && -n ${SUDO_GID:-} ]]; then
+  chown -R "$SUDO_UID:$SUDO_GID" bin bpf/build 2>/dev/null \
+    || echo "清理：bin/ 或 bpf/build/ 的属主没改回 $SUDO_UID:$SUDO_GID，普通用户跑 make 可能失败" >&2
+  shopt -s nullglob
+  for f in bpf/*.bpf.o bpf/*.skel.h; do
+    chown "$SUDO_UID:$SUDO_GID" "$f" || echo "清理：$f 的属主没改回来" >&2
+  done
+fi
