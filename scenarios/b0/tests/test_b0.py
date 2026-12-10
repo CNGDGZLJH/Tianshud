@@ -23,7 +23,7 @@ from b0 import data as b0data  # noqa: E402
 from b0 import swe as b0swe  # noqa: E402
 from b0.agent import Agent  # noqa: E402
 from b0.hosttools import ToolError, run_tool  # noqa: E402
-from b0.llm import LLM, Backend, Usage, parse_tool_call, tool_defs, tool_prompt  # noqa: E402
+from b0.llm import LLM, Backend, Usage, drop_think, parse_tool_call, tool_defs, tool_prompt  # noqa: E402
 
 SWE_TASKS = ["humanize-001", "humanize-002", "humanize-003", "toolz-001", "toolz-002"]
 DATA_TASKS = sorted(p.name for p in (SCEN / "data" / "tasks").iterdir())
@@ -142,7 +142,10 @@ def test_tool_prompt_matches_gateway():
 def test_tool_defs_match_gateway():
     src = (ROOT / "internal" / "gateway" / "reply.go").read_text(encoding="utf-8")
     d = tool_defs(["grep"])[0]
-    assert d["type"] == "function" and d["function"]["parameters"] == {"type": "object"}
+    assert d["type"] == "function" and d["function"]["parameters"]["required"] == ["pattern"]
+    assert tool_defs(["bash"])[0]["function"]["parameters"]["properties"].keys() == {"cmd"}
+    assert tool_defs(["自定义"])[0]["function"]["parameters"] == {"type": "object"}
+    assert "//go:embed tool_schemas.json" in src
     assert (
         '"天枢工具 " + name + "，参数见工具说明"' in src
         and d["function"]["description"] == "天枢工具 grep，参数见工具说明"
@@ -212,8 +215,9 @@ def test_host_tools(tmp_path):
     assert run_tool(tmp_path, "list_dir", {}, allowed) == "pkg/"
     assert run_tool(tmp_path, "grep", {"pattern": "y =", "path": "pkg"}, allowed).strip() == "pkg/a.py:2:y = 2"
     assert run_tool(tmp_path, "bash", {"cmd": "echo hi"}, allowed) == "hi\n"
+    # 退出码非零不算工具失败：输出和退出码交回给模型（和天枢一样）
+    assert run_tool(tmp_path, "bash", {"cmd": "echo 没过 >&2; exit 3"}, allowed) == "没过\n\n[退出码 3]\n"
     for name, args, status in [
-        ("bash", {"cmd": "exit 3"}, 500),
         ("read_file", {"path": "../etc/passwd"}, 403),
         ("read_file", {}, 400),
         ("bash", {"cmd": "true"}, 403),  # 不在 allowed 里
@@ -226,17 +230,17 @@ def test_host_tools(tmp_path):
 def test_tool_failure_goes_into_history(tmp_path):
     """工具失败时，失败原因写进历史让模型看到（和天枢版 think() 一样），不中断。"""
     srv, url = mock([])
-    mock_llm.Handler.script = ['{"tool": "bash", "args": {"cmd": "exit 1"}}', "知道了"]
+    mock_llm.Handler.script = ['{"tool": "read_file", "args": {"path": "../x"}}', "知道了"]
     mock_llm.Handler.turn = 0
     try:
-        a = Agent("t-1", "tester", "【角色：tester】", LLM(Backend("m", url, "mock")), tmp_path, ["bash"])
-        text, results = a.think(["bash"], 5)
+        a = Agent("t-1", "tester", "【角色：tester】", LLM(Backend("m", url, "mock")), tmp_path, ["read_file"])
+        text, results = a.think(["read_file"], 5)
     finally:
         srv.shutdown()
         srv.server_close()
         mock_llm.Handler.script = ["好的，任务完成。"]
     assert text == "知道了" and results == []
-    assert a.messages[2] == {"role": "user", "content": "工具 bash 没有成功（500）：工具执行失败"}
+    assert a.messages[2] == {"role": "user", "content": "工具 read_file 没有成功（403）：路径不在仓库里"}
 
 
 def test_parse_args_defaults():
@@ -263,3 +267,41 @@ def test_parse_tool_call_qwen3_like_gateway():
         "name": "list_dir",
         "args": {},
     }
+
+
+def test_extra_body_turns_off_thinking(tmp_path):
+    """#9：B0 和网关读同一项 extra_body，请求体里一样带 chat_template_kwargs；回复的思考块不进历史。"""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.update(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            msg = {"role": "assistant", "content": "<think>\n想一想\n</think>\n\n结论是 42。"}
+            data = json.dumps({"choices": [{"message": msg}], "usage": {"prompt_tokens": 3}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    be = Backend.from_config("vllm")
+    assert be.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        be.base_url = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+        r = LLM(be).chat("a", [{"role": "user", "content": "hi"}], [])
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert seen["chat_template_kwargs"] == {"enable_thinking": False} and seen["model"] == "qwen3-8b"
+    assert r.text == r.history == "结论是 42。"
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("gateway:\n  default: x\n  backends:\n    - {name: x, base_url: http://h, extra_body: {model: y}}\n")
+    with pytest.raises(ValueError, match="model"):
+        Backend.from_config("x", cfg)
+    assert drop_think("<think>没写完") == "<think>没写完"

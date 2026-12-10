@@ -164,9 +164,10 @@ print("home" if os.path.exists("/root") and os.listdir("/root") else "nohome")`)
 	if res, err = bash(`print("x" * (2 << 20))`); err != nil || len(res.Stdout) > 1<<20+64 || !strings.Contains(string(res.Stdout), "已截断") {
 		t.Fatalf("输出没有截断：%d %v", len(res.Stdout), err)
 	}
-	// 脚本出错时返回错误
-	if _, err = bash(`raise SystemExit(3)`); err == nil {
-		t.Fatal("脚本失败应返回错误")
+	// 脚本出错时不算执行器故障：退出码和报错交回给模型，好让它改代码
+	if res, err = bash("print(1)\nfor x in [1]: if x: pass"); err != nil || res.ExitCode == 0 || !strings.Contains(string(res.Stdout), "SyntaxError") ||
+		!strings.Contains(string(res.Stdout), "[退出码 1]") {
+		t.Fatalf("脚本失败应返回退出码和报错：%q %d %v", res.Stdout, res.ExitCode, err)
 	}
 	// read_file 能读数据文件
 	if res, err = ex.RunTool(context.Background(), "a", "analyst", "read_file", map[string]any{"path": "penguins.csv"}); err != nil || string(res.Stdout) != csv {

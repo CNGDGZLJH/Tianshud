@@ -54,7 +54,8 @@ def run_tool(workdir: str | Path, name: str, args: dict, allowed: list[str]) -> 
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             r = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S)
             if r.returncode != 0:
-                raise ToolError(500, "工具执行失败")
+                # 和天枢一样（!51、12.10 的 analyze）：命令跑完但退出码非零时输出照样交回，附上退出码
+                return r.stdout + r.stderr + f"\n[退出码 {r.returncode}]\n"
             return r.stdout
     except (KeyError, TypeError) as e:
         raise ToolError(400, f"工具参数无效：{e}") from e

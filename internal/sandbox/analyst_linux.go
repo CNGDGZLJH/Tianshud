@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os/exec"
@@ -119,6 +120,14 @@ func runAnalyst(ctx context.Context, dir string, s Spec) (Result, error) {
 	if ctx.Err() != nil {
 		res.TimedOut = true
 		return res, ctx.Err()
+	}
+	var exit *exec.ExitError
+	if s.Cmd[0] == "analyze" && errors.As(err, &exit) {
+		// 脚本跑完但退出码非零（语法错误、异常）：和 !51 的工具非零退出一样，输出照样交回去，
+		// 模型要看报错才能改代码。12.10 真模型复验时这里报 500，Analyst 看不到报错，原样重试到步数用完。
+		res.ExitCode = exit.ExitCode()
+		res.Stdout = append(res.Stdout, fmt.Sprintf("\n[退出码 %d]\n", res.ExitCode)...) // 和通用 bash 一样
+		return res, nil
 	}
 	if err != nil {
 		if cmd.ProcessState != nil {

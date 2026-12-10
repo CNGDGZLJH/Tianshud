@@ -81,6 +81,10 @@ type Backend struct {
 	Retries  int    `yaml:"retries"`   // 重试次数，0 取默认 3，-1 不重试
 	BreakerS int    `yaml:"breaker_s"` // 熔断秒数，0 取默认 30
 	Fallback string `yaml:"fallback"`  // 备用后端的名字，空表示不切换
+	// ExtraBody 原样并进发给这个后端的请求体，放后端专用的参数。vLLM 上的 Qwen3 靠它关思考模式
+	// （chat_template_kwargs: {enable_thinking: false}，#9）。B0 读同一项，两边请求体一样。
+	// 不能覆盖 model、messages、tools 这些标准字段，写了网关启动时报错。
+	ExtraBody map[string]any `yaml:"extra_body"`
 }
 
 // Load 读配置文件并填默认值。

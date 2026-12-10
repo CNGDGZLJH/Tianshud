@@ -22,6 +22,10 @@ from .hosttools import ToolError, run_tool
 from .llm import LLM
 
 
+class StepLimitError(RuntimeError):
+    """think() 的步数用完。"""
+
+
 @dataclass
 class Mail:
     """Agent 之间传的一条消息。attach 是附带内容的完整副本（天枢这里只放段句柄）。"""
@@ -74,4 +78,4 @@ class Agent:
                 results.append(self.tool(name, **args))
             except ToolError as e:
                 self.add("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
-        raise RuntimeError(f"{self.id} 连续调用模型 {max_steps} 次仍没有结束")
+        raise StepLimitError(f"{self.id} 连续调用模型 {max_steps} 次仍没有结束")

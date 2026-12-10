@@ -41,9 +41,9 @@ from check import check_report  # noqa: E402
 from collect import COLUMNS  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Send  # noqa: E402
-from roles import MAX_STEPS, ROLE_PROMPTS, ROLE_TOOLS, parse_subquestions, sub_tag, task_tag  # noqa: E402
+from roles import MAX_STEPS, NO_RESULT, ROLE_PROMPTS, ROLE_TOOLS, parse_subquestions, sub_tag, task_tag  # noqa: E402
 
-from b0.agent import Agent, Mail  # noqa: E402
+from b0.agent import Agent, Mail, StepLimitError  # noqa: E402
 from b0.hosttools import ToolError  # noqa: E402
 from b0.llm import LLM, Backend, DeadlineError, Usage  # noqa: E402
 
@@ -102,7 +102,10 @@ class Team:
         me = self.new_agent("analyst", f"analyst-{inp['k']}")
         me.add("user", self.data_desc)
         me.add("user", f"{self.tag}{sub_tag(inp['k'])}\n子问题：{inp['sub']}")
-        text, _ = me.think(ROLE_TOOLS["analyst"], MAX_STEPS)
+        try:
+            text, _ = me.think(ROLE_TOOLS["analyst"], MAX_STEPS)
+        except StepLimitError:  # 和天枢版一样：步数用完照样交结论，Reporter 收尾
+            text = NO_RESULT.format(MAX_STEPS)
         return {"findings": [{"k": inp["k"], "sub": inp["sub"], "text": text}]}
 
     def reporter(self, state: State) -> dict:

@@ -104,12 +104,49 @@ type Backend interface {
 
 // OpenAIBackend 调用 OpenAI 兼容的 /chat/completions 接口。
 type OpenAIBackend struct {
-	BackendName string        // 后端名字，例如 mock、deepseek、vllm
-	BaseURL     string        // 例如 http://127.0.0.1:8900/v1
-	APIKey      string        // 为空时不发 Authorization 头；不要写进配置文件，从环境变量读
-	Model       string        // 请求里没写模型时用它
-	Client      *http.Client  // 为空时用一个带超时的默认客户端
-	Timeout     time.Duration // 默认 10 分钟
+	BackendName string         // 后端名字，例如 mock、deepseek、vllm
+	BaseURL     string         // 例如 http://127.0.0.1:8900/v1
+	APIKey      string         // 为空时不发 Authorization 头；不要写进配置文件，从环境变量读
+	Model       string         // 请求里没写模型时用它
+	Client      *http.Client   // 为空时用一个带超时的默认客户端
+	Timeout     time.Duration  // 默认 10 分钟
+	Extra       map[string]any // 并进请求体的后端专用参数（配置里的 extra_body），不覆盖标准字段
+}
+
+// reservedBody 是 ChatRequest 自己的字段，extra_body 不能写。
+var reservedBody = map[string]bool{"model": true, "messages": true, "temperature": true, "max_tokens": true, "tools": true, "stream": true}
+
+// CheckExtraBody 检查 extra_body 里有没有写标准字段。
+func CheckExtraBody(extra map[string]any) error {
+	for k := range extra {
+		if reservedBody[k] {
+			return fmt.Errorf("extra_body 不能写请求的标准字段 %q", k)
+		}
+	}
+	return nil
+}
+
+// encode 把请求编成 JSON，再并进 Extra。
+func (b *OpenAIBackend) encode(req ChatRequest) ([]byte, error) {
+	body, err := json.Marshal(req)
+	if err != nil || len(b.Extra) == 0 {
+		return body, err
+	}
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, err
+	}
+	for k, v := range b.Extra {
+		if reservedBody[k] {
+			continue
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("extra_body.%s: %w", k, err)
+		}
+		m[k] = raw
+	}
+	return json.Marshal(m)
 }
 
 func (b *OpenAIBackend) Name() string { return b.BackendName }
@@ -119,7 +156,7 @@ func (b *OpenAIBackend) Chat(ctx context.Context, req ChatRequest) (*ChatRespons
 	if req.Model == "" {
 		req.Model = b.Model
 	}
-	body, err := json.Marshal(req)
+	body, err := b.encode(req)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: 编码请求: %w", err)
 	}

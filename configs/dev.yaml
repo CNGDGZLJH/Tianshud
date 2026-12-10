@@ -33,6 +33,10 @@ gateway:
       # KV 准入：在推理的请求预估 token 不超过容量的 90%。48,752 是 --gpu-memory-utilization 0.6 时
       # 启动日志里的 GPU KV cache size（docs/env.md），vllm-3090.sh 显存不够时会调低利用率，容量以它打印的为准
       kv_capacity_tokens: 48752
+      # Qwen3 默认开思考模式，实验统一关掉（#9，docs/decisions.md）；B0 读同一项，请求体一样
+      extra_body:
+        chat_template_kwargs:
+          enable_thinking: false
     - name: deepseek
       base_url: https://api.deepseek.com/v1
       model: deepseek-chat
