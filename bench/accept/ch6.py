@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -59,6 +60,14 @@ def mock_up() -> bool:
         return getattr(e, "code", None) is not None
 
 
+def mock_port_busy() -> bool:
+    """端口上已经有人在服务。多半是上次没收干净的模拟服务，它会让新起的那个绑不上，
+    而 mock_up() 又会被旧服务骗过，验收跑出一份用错剧本的结果（12.10 的 tool-loop 就是这样 FAIL 的）。"""
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", MOCK_PORT)) == 0
+
+
 def stop(p: subprocess.Popen | None) -> None:
     if p and p.poll() is None:
         p.send_signal(signal.SIGTERM)
@@ -80,6 +89,11 @@ class Daemon:
         w = self.work
         w.mkdir(parents=True, exist_ok=True)
         py = sys.executable
+        if mock_port_busy():
+            raise RuntimeError(
+                f"端口 {MOCK_PORT} 已经被别的模拟服务占用（多半是上次没收干净），先杀掉再跑："
+                f"fuser -k {MOCK_PORT}/tcp；否则新起的模拟服务绑不上，验收会拿旧剧本跑出一份假结果"
+            )
         self.mock = subprocess.Popen(
             [py, "tools/mock_llm.py", "--no-delay", "--port", str(MOCK_PORT), "--cache-blocks", "100000"]
             + BACKEND["mock_args"],
@@ -88,6 +102,9 @@ class Daemon:
             stderr=subprocess.STDOUT,
         )
         wait_for(mock_up, 15, "模拟服务")
+        if self.mock.poll() is not None:
+            log = (w / "mock.log").read_text(encoding="utf-8", errors="replace")[-800:]
+            raise RuntimeError(f"模拟服务起来后又退出了（端口被占？）：\n{log}")
         cfg = yaml.safe_load((REPO / "configs" / "dev.yaml").read_text(encoding="utf-8"))
         cfg["data_dir"] = str(w / "data")
         cfg["socket"] = SOCK

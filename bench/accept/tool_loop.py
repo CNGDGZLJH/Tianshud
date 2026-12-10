@@ -43,6 +43,9 @@ def judge(r: dict) -> dict:
 
 def run(base: Path, mode: str, timeout: float) -> dict:
     out = base / mode
+    # 上一次跑剩的 tianshud 数据目录也要清：里面存着 tool-loop-{mode} 这个任务，
+    # 不清就会 409 task already exists（12.10 复跑时踩到）。
+    shutil.rmtree(base / f"daemon-{mode}", ignore_errors=True)
     shutil.rmtree(out, ignore_errors=True)
     (out / "repo").mkdir(parents=True)
     (out / "repo" / "calc.py").write_text(CALC, encoding="utf-8")
