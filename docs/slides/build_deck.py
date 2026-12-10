@@ -656,7 +656,7 @@ def build() -> Deck:
     # 13 演示 ------------------------------------------------------------
     s = d.slide(
         "演示：场景一四个 Agent 修 bug",
-        source="面板截图：docs/notes/figs/2026-12-10-panel-running.png（12.10，openEuler）；演示视频 12.23 剪辑",
+        source="面板截图：docs/notes/figs/2026-12-10-panel-running.png（openEuler，!75 后重截）；演示视频 12.23 剪辑",
     )
     pic = picture(s, "panel.png", 0.6, 1.3, h=5.5)
     pic.line.color.rgb = GREY_LIGHT
@@ -673,7 +673,7 @@ def build() -> Deck:
         color=GREY_DARK,
         spacing=1.3,
     )
-    d.missing.append("第 13 页：演示视频（12.23 剪辑）；面板截图要在 !75 之后重截")
+    d.missing.append("第 13 页：演示视频（12.23 剪辑）")
 
     # 14 实验总表 --------------------------------------------------------
     s = d.slide(
