@@ -36,6 +36,17 @@
   block(above: if caption != none { 0.4em } else { 1em }, below: 1.1em, align(center, t))
 }
 
+// 图：不带图注的图跟着正文排；带图注的（转换器打包成 #fig）做成浮动体，
+// 当前页放不下就让正文先排、图挪到页顶或页底，图注和图始终在一起。
+#let figimg(img) = block(width: 100%, above: 1em, below: 0.6em, align(center, img))
+#let fig(img, caption) = place(auto, float: true, clearance: 1.4em, block(width: 100%, {
+  align(center, img)
+  v(0.5em)
+  set par(first-line-indent: 0pt, justify: true)
+  set text(size: 9.5pt)
+  align(left, caption)  // place 会把居中对齐传下来，图注两端对齐的最后一行会被居中
+}))
+
 // 引用块：章首的说明、待补的提示。
 #let note-box(body) = block(
   width: 100%, inset: (left: 10pt, right: 8pt, y: 6pt), above: 0.9em, below: 0.9em,

@@ -224,7 +224,7 @@ def image(src, alt):
     rel = "/" + os.path.relpath(path, ROOT).replace(os.sep, "/")
     # 不用 figure 的自动图题：文档自己在图下面写“图 8.2 …”，alt 只作替代文字
     img = f"image({tstr(rel)}, width: 92%, alt: {tstr(alt)})"
-    return f"#block(width: 100%, above: 1em, below: 0.6em, align(center, {img}))"
+    return f"#figimg({img})"
 
 
 def inline(s):
@@ -437,7 +437,7 @@ def mermaid(src):
     path, k, wpt = best
     rel = "/" + os.path.relpath(path, ROOT).replace(os.sep, "/")
     img = f"image({tstr(rel)}, width: {wpt * k:.0f}pt)"
-    return f"#block(width: 100%, above: 1em, below: 0.6em, align(center, {img}))\n"
+    return f"#figimg({img})\n"
 
 
 def convert(md):
@@ -534,7 +534,23 @@ def convert(md):
             pending_caption = cap
             continue
         out.append(inline(text) + "\n")
-    return "\n".join(out)
+    return "\n".join(float_figures(out))
+
+
+def float_figures(out):
+    """图片后面紧跟“图 x.y …”的图注段落时，把图和图注打成一个浮动体（#fig），
+    图放不下时正文接着排、图挪到本页顶部或底部、或下一页，不再在页面里留大块空白。"""
+    res, i = [], 0
+    while i < len(out):
+        cur = out[i].strip()
+        nxt = out[i + 1].strip() if i + 1 < len(out) else ""
+        if cur.startswith("#figimg(") and cur.endswith(")") and re.match(r"^#strong\[图\s*\d", nxt):
+            res.append(f"#fig({cur[len('#figimg(') : -1]})[{nxt}]\n")
+            i += 2
+            continue
+        res.append(out[i])
+        i += 1
+    return res
 
 
 # ---------------------------------------------------------------- 章节表
