@@ -10,7 +10,7 @@ MOCK_PORT ?= 8900
 SOCK    ?= /run/tianshu/tianshud.sock
 WEB_PORT ?= 8088
 
-.PHONY: help setup build bpf scx test gotest pytest itest check fmt fmt-check vet lint run mock web bench plots rootfs clean
+.PHONY: help setup build bpf scx test gotest pytest itest closeout check fmt fmt-check vet lint run mock web bench plots rootfs clean
 
 help:  ## 列出全部目标
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -54,6 +54,11 @@ pytest:
 itest:  ## 需要 root 的集成测试（建 cgroup、起 microVM）
 	@if [ "$$(id -u)" != 0 ]; then echo "itest 需要 root：sudo make itest"; exit 1; fi
 	$(GO) test -tags itest -count=1 ./...
+
+closeout:  ## A 线收尾验收：五组根目录集成测试（root；需 psi=1，CPU 竞争另需 TIANSHU_SCX_LOADER）
+	@if [ "$$(id -u)" != 0 ]; then echo "closeout 需要 root：sudo make closeout"; exit 1; fi
+	@[ -r /proc/pressure/memory ] || echo "警告：/proc/pressure/memory 不存在，PSI 用例会跳过；需要内核启动参数 psi=1"
+	$(GO) test -tags itest -count=1 -v ./cmd/tianshud -run '^TestCloseout'
 
 check: fmt-check vet lint test  ## 推送前的全部检查（pre-push 钩子会跑它）
 

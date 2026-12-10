@@ -46,3 +46,9 @@ configs/local*.yaml
 *.swp
 .DS_Store
 bpf/build/
+
+# 收尾验收产生的日志与覆盖率文件（本地证据，不入库）
+closeout-*.log
+closeout-*.cover
+daemon-socket-retest.log
+e1-timing-closeout.log
