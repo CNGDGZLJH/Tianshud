@@ -77,10 +77,16 @@ def stop(p: subprocess.Popen | None):
             p.wait()
 
 
-def daemon_config(arm: str, budget: int, inflight: int, data_dir: str) -> dict:
-    cfg = yaml.safe_load((REPO / "configs" / "dev.yaml").read_text(encoding="utf-8"))
+def daemon_config(arm: str, budget: int, inflight: int, data_dir: str, workroot: str) -> dict:
+    """以 configs/m1.yaml 为底（M1 受限执行器和它的能力表），叠上这一档的上下文开关。
+
+    12.10 起不再用 dev.yaml：dev.yaml 是正式能力表，coder 的 bash 要在 L3 里跑，没配 L3 的机器上
+    「执行器未就绪」，场景一在天枢各档一律失败；场景二 Analyst 的 bash 同理。B0 不经过 tianshud，不受影响。
+    """
+    cfg = yaml.safe_load((REPO / "configs" / "m1.yaml").read_text(encoding="utf-8"))
     a = ARMS[arm]
     cfg["data_dir"] = data_dir
+    cfg["m1_workroot"] = workroot
     cfg["socket"] = SOCK
     ctx = cfg.setdefault("context", {})
     ctx.update(layout=a["layout"], swap_out=a["swap_out"], compress=a["compress"])
@@ -109,7 +115,7 @@ def add_bytes(out: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--scenario", choices=sorted(SCRIPTS), required=True)
+    ap.add_argument("--scenario", choices=sorted(SCRIPTS), help="省略时按任务名判断：data-* 是场景二，其余是场景一")
     ap.add_argument("--task", required=True)
     ap.add_argument("--arm", choices=["B0", *ARMS], required=True)
     ap.add_argument("--exp", default="E2")
@@ -120,6 +126,7 @@ def main() -> int:
     ap.add_argument("--cache-blocks", type=int, default=400, help="模拟服务前缀缓存的容量（块，每块 128 字符）")
     ap.add_argument("--header", action="store_true")
     a = ap.parse_args()
+    a.scenario = a.scenario or ("data" if a.task.startswith("data-") else "swe")
 
     py = sys.executable
     logs = Path(tempfile.mkdtemp(prefix="arm-"))
@@ -142,7 +149,10 @@ def main() -> int:
         else:
             cfg_path = logs / "tianshud.yaml"
             cfg_path.write_text(
-                yaml.safe_dump(daemon_config(a.arm, a.budget, a.inflight, str(logs / "data")), allow_unicode=True),
+                yaml.safe_dump(
+                    daemon_config(a.arm, a.budget, a.inflight, str(logs / "data"), str(logs / "work")),
+                    allow_unicode=True,
+                ),
                 encoding="utf-8",
             )
             Path(SOCK).parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +164,7 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
             )
             wait_for(lambda: Path(SOCK).exists(), what="tianshud")
-            cmd = [py, f"scenarios/{a.scenario}/run.py", *common]
+            cmd = [py, f"scenarios/{a.scenario}/run.py", *common, "--workroot", str(logs / "work")]
             env = dict(os.environ, TIANSHU_SOCK=SOCK)
         r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True)
         (logs / "scenario.err").write_text(r.stderr, encoding="utf-8")

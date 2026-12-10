@@ -1,10 +1,17 @@
-# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+# 规划书表 9.1。传句柄对比框架原生传消息：只比 Agent 之间传了多少字节、多少 token，和模型无关，用模拟服务。
+# 天枢一档用 share（只开引用共享、框架默认顺序，不开稳定前缀、换出和亲和），只看通信这一项。
+# 12.10 起 bench/arm.py 以 configs/m1.yaml 为底，场景一在天枢上能跑通，两个场景都进 E5。
 id: E5
 title: 通信
 owner: 安南
 scenario: swe, data
 hypothesis: "传句柄比框架原生传消息少传大量字节和 token"
-metrics: [bytes, tokens]
-runner: null
-grid: {}
+metrics: [bytes, tokens_prompt]
+runner:
+  cmd: [.venv/bin/python, bench/arm.py, --exp, E5, --task, "{task}", --arm, "{config}",
+        --seed, "{seed}", --run, "{run}", --header]
+  timeout_s: 600
+grid: {B0: {}, share: {}}
+tasks: [humanize-001, humanize-002, toolz-001, toolz-002, inflection-001,
+        data-001, data-002, data-003, data-004, data-005]
 seeds: [1, 2, 3, 4, 5]

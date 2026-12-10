@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -436,5 +437,88 @@ while time.process_time()<target: pass`, barrier + fmt.Sprint(i), barrier, budge
 	t.Logf("单 CPU 上 1 个关键任务与 10 个后台任务竞争，默认=%v，sched_ext=%v", baseline, candidate)
 	if candidate >= baseline {
 		t.Fatal("本次 sched_ext 未缩短关键任务完成时间")
+	}
+}
+
+// TestCloseoutCPUWeight 是路线三的真机对照（第 4 章验收标准最后一条）：和 TestCloseoutCPUCompetition
+// 同样的负载——单个 CPU 上 1 个关键任务（0.4 秒 CPU）和 10 个后台任务（各 5 秒）竞争——只是类别用
+// CgroupEnforcer 写成 cpu.weight（关键 800、后台 10），对照组全部保持 100。不需要 sched_ext。
+func TestCloseoutCPUWeight(t *testing.T) {
+	_, lc := acceptanceRuntime(t)
+	var affinity unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &affinity); err != nil {
+		t.Fatal(err)
+	}
+	cpu := 0
+	for cpu < 1024 && !affinity.IsSet(cpu) {
+		cpu++
+	}
+	if cpu == 1024 {
+		t.Fatal("当前进程没有可用 CPU")
+	}
+	measure := func(weighted bool) time.Duration {
+		t.Helper()
+		barrier := filepath.Join(t.TempDir(), "start")
+		var jobs []*acb.ACB
+		defer func() {
+			exited := acb.Exited
+			for _, a := range jobs {
+				_ = lc.Kill(a.ID, "killed")
+				_, _ = lc.Wait(a.ID, &exited, 3*time.Second)
+			}
+		}()
+		for i := 0; i <= 10; i++ {
+			class, budget := sched.Background, "5"
+			if i == 0 {
+				class, budget = sched.Critical, "0.4"
+			}
+			a, err := lc.Spawn(lifecycle.SpawnRequest{Role: "demo", Quota: acb.Quota{CPUWeight: 100}, Cmd: []string{
+				"taskset", "-c", fmt.Sprint(cpu), "python3", "-c", `import pathlib,sys,time
+ready=pathlib.Path(sys.argv[1]); ready.touch()
+while not pathlib.Path(sys.argv[2]).exists(): time.sleep(.01)
+target=time.process_time()+float(sys.argv[3])
+while time.process_time()<target: pass`, barrier + fmt.Sprint(i), barrier, budget}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			jobs = append(jobs, a)
+			if weighted {
+				if err := sched.NewCgroupEnforcer().SetClass(a.CgroupPath, class); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for i := range jobs {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := os.Stat(barrier + fmt.Sprint(i)); err == nil {
+					break
+				} else if !os.IsNotExist(err) || time.Now().After(deadline) {
+					t.Fatalf("任务 %d 未就绪: %v", i, err)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		start := time.Now()
+		if err := os.WriteFile(barrier, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exited := acb.Exited
+		a, err := lc.Wait(jobs[0].ID, &exited, 15*time.Second)
+		if err != nil || a.ExitReason != "done" {
+			t.Fatalf("关键任务未完成: %+v %v", a, err)
+		}
+		return time.Since(start)
+	}
+	var base, weighted []time.Duration
+	for range 3 {
+		base, weighted = append(base, measure(false)), append(weighted, measure(true))
+	}
+	slices.Sort(base)
+	slices.Sort(weighted)
+	t.Logf("路线三：单 CPU 上 1 个关键任务与 10 个后台任务竞争，三轮中位数 不设权重=%v，cpu.weight 800/10=%v（各轮 %v / %v）",
+		base[1], weighted[1], base, weighted)
+	if weighted[1] >= base[1] {
+		t.Fatal("cpu.weight 没有缩短关键任务完成时间")
 	}
 }
