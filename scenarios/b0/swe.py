@@ -130,6 +130,8 @@ def run(args, usage: Usage | None = None) -> dict:
     backend = Backend.from_config(args.backend)
     if args.base_url:
         backend.base_url = args.base_url
+    if getattr(args, "max_inflight", 0):
+        backend.max_inflight = args.max_inflight
     workroot = Path(args.workroot)
     workroot.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f"b0-{task['id']}-", dir=workroot))
@@ -183,6 +185,7 @@ def parse(argv=None):
     ap.add_argument("--task", required=True, help="scenarios/swe/tasks/ 下的任务 ID")
     ap.add_argument("--backend", default="", help="configs/dev.yaml 里的后端名（默认 gateway.default）")
     ap.add_argument("--base-url", default="", help="覆盖后端地址（测试时指向随机端口的模拟服务）")
+    ap.add_argument("--max-inflight", type=int, default=0, help="覆盖后端的并发上限（E2 让 B0 和天枢网关一样）")
     ap.add_argument("--exp", default="swe")
     ap.add_argument("--config", default="B0")
     ap.add_argument("--seed", type=int, default=0)

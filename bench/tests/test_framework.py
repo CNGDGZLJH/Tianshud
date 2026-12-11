@@ -177,6 +177,7 @@ def fake_results(path: Path) -> None:
             ["noop", "probe-off", "probe-on"],
             lambda i, s: {"latency_us": 30 + s} if i == 0 else {"makespan_s": 50 + i},
         ),
+        ("E7-scene", ["probe-off", "probe-on"], lambda i, s: {"makespan_s": 50 + i + s}),
         (
             "E8",
             ["full"],
