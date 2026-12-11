@@ -137,3 +137,26 @@ sudo grub2-editenv /boot/grub2/grubenv set kernelopts="$ko psi=1"
 ```
 
 更彻底的做法是重编内核时 `scripts/config --disable PSI_DEFAULT_DISABLED`，让 PSI 默认开启，不再依赖启动参数。
+
+## M0 第三方独立加载验收（2026-12-11）
+
+按第 1 章 M0 的要求，用**团队已有的上游构建产物**独立走一遍 sched_ext 的加载—运行—卸载，不依赖仓库里的 `bin/scx_tianshu`。执行命令：
+
+```bash
+sudo .venv/bin/python scripts/scx-simple-accept.py \
+  --loader /home/ljh/桌面/OS/.build/scx/build/bin/scx_simple
+```
+
+结果（`/var/tmp/tianshu-scx-simple-e_4iqdjl/result.json`，`status: PASS`）：
+
+| 时点 | `/sys/kernel/sched_ext/state` | `root/ops` |
+|---|---|---|
+| 加载前 | `disabled` | 空 |
+| 加载中 | `enabled` | `simple` |
+| 卸载后 | `disabled` | 空 |
+
+- 内核 `6.18.48-schedx2`，openEuler 26.09，提交 `6418118`，工作区干净；
+- 加载器 `scx_simple` 的 sha256 为 `88f6ae2cd30682d0d49457a07714bb00d4a59cae9344ac077d120120f6494ecc`，退出码 0；
+- 策略生效期间跑了约 1 秒纯 Python 计算负载（5,107,088 次迭代），加载器退出后状态回到 `disabled`，没有残留的加载器进程。
+
+这条证明三件事：本机内核的 sched_ext 能加载**非本仓库**的策略；策略名与实现无关（`ops` 是上游的 `simple`）；卸载后能干净地切回默认调度器。第三方签字：王浩 / 安南（待签）。
