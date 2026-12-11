@@ -120,6 +120,17 @@ func (m *Manager) Spawn(req SpawnRequest) (*acb.ACB, error) {
 	if len(req.Cmd) == 0 {
 		return nil, errors.New("spawn: cmd required")
 	}
+	// 沙箱级别只到 L1（进程级：独立 cgroup + 资源上限）。L2/L3 要求把
+	// Agent 进程本身搬进容器或 microVM，而模型生成的不信输入——命令与
+	// 代码——走的是工具调用路径，由能力表把它送进 microVM（第 5 章 5.3.5）。
+	// 这里显式拒绝，避免 ACB 里记着 L3、实际却跑在宿主上。
+	if req.SandboxLevel < 0 || req.SandboxLevel > 3 {
+		return nil, fmt.Errorf("spawn: 沙箱级别 %d 不合法（取 0..3）", req.SandboxLevel)
+	}
+	if req.SandboxLevel >= 2 {
+		return nil, fmt.Errorf("spawn: 沙箱 L%d 需要把 Agent 进程放进 microVM/容器，当前只实现到 L1；"+
+			"不信代码请按能力表把工具放进 L3（见 docs/design-ch5-sandbox.md 5.3.5）", req.SandboxLevel)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

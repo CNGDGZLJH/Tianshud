@@ -177,7 +177,12 @@ microVM 冷启动要引导内核、拉起 `tsagent`；从快照恢复只要把�
 
 ### 5.3.5 和规划书的差距
 
-- **`tsctl spawn --sandbox 3` 没做。** 规划书第 5 章验收第 4 条要求「`tsctl spawn --sandbox 3` 能在 microVM 里跑 pytest」，意思是 Agent 进程本身跑在 microVM 里。现在做的是按能力表把**工具调用**送进 microVM：Agent 进程在宿主上，它发起的 L3 工具在它独占的 VM 里执行。API 里已有的 `sandbox_level` 只记进 ACB（3.2.3 节），不影响工具走哪一级。这条验收现在用 `scripts/l3-accept.py`（经 SDK 调 bash）代替。【待负责人确认：补做，还是在文档和答辩里明确写成「经能力表把 coder 的 bash 放进 L3」。】
+- **`tsctl spawn --sandbox 3` 按退路验收。** 规划书第 5 章验收第 4 条要求「`tsctl spawn
+  --sandbox 3` 能在 microVM 里跑 pytest」，原意是 Agent 进程本身跑在 microVM 里。天枢做的是按能力表把
+  **工具调用**送进 microVM：Agent 进程在宿主上，它发起的 L3 工具在它独占的 VM 里执行。`tsctl spawn`
+  已支持 `--sandbox 0..3`，0/1 可用；2/3 由 `lifecycle.Spawn` 明确拒绝（`沙箱 L3 需要把 Agent 进程
+  放进 microVM/容器，当前只实现到 L1`），不会出现 ACB 记着 L3、进程却跑在宿主上的情况。这条验收用
+  `scripts/l3-accept.py`（经 SDK 调 bash）与 `TestVMPoolL3` 代替。
 - **L3 没有网络，`network.egress` 没落地。** guest 没有网卡，规划书设想的「L3 里可以 `pip install`，只放行 PyPI」做不到，现在靠根盘里预装依赖绕过。【待负责人确认：答辩前要不要给 L3 加受限出网。】
 - **`VMBackend` 接口没有实现。** `internal/sandbox/sandbox.go` 定义了 `VMBackend`（`docs/design.md` 扩展点表里列了它），但 `VMPool` 直接调 Firecracker 的 API，没有经过这个接口。换 StratoVirt（规划书 P2）之前要先把 `VMPool` 改到接口上。【待负责人确认：扩展点表是否改写。】
 - **差量快照（P2）没做**，每次都是完整内存快照。
@@ -301,7 +306,7 @@ microVM 冷启动要引导内核、拉起 `tsagent`；从快照恢复只要把�
 
 - **没有 Landlock**：openEuler 24.03 的内核没有编进 Landlock，L1 的文件边界靠「只挂需要的目录」，粒度只到挂载点。挂进来的工作目录里，除了 `fs.never` 盖住的条目，读写范围由 `fs.rw` 整体决定，做不到规划书 `policies/coder.yaml` 那样「`/work/repo` 只读、`src` 和 `tests` 可写」。
 - **没有受限出网**：L1 一律没有网络，L3 的 guest 没有网卡，`network.egress` 白名单都没有落地，需要联网装包的任务现在做不了。
-- **`tsctl spawn --sandbox 3` 没做**：L3 隔离的是工具调用，不是 Agent 进程（5.3.5 节）。
+- **`tsctl spawn --sandbox 3` 只到入口校验**：`--sandbox 2/3` 被显式拒绝，L3 隔离的是工具调用，不是 Agent 进程（5.3.5 节）。
 - **检查点三部分没串起来**：沙箱回滚不连带 ACB 步数和视图版本，监督树重启也不回滚沙箱（5.6.2 节）。
 - **Agent 卡死和死循环检测没做**：E4 里成功率的全部损失都来自 hang（5.8 节）。
 - **破坏性判定只看文件数**：小范围的破坏不会触发回滚（5.2.5 节）。
