@@ -136,7 +136,7 @@ func chaosOOM(args []string) error {
 		return err
 	}
 	fl := flag.NewFlagSet("chaos oom", flag.ContinueOnError)
-	wait := fl.Duration("wait", 3*time.Second, "注入后等多久再读 OOM 计数")
+	wait := fl.Duration("wait", 10*time.Second, "最长等多久；期间每 200ms 读一次 OOM 计数，触发就返回")
 	if err := fl.Parse(rest); err != nil {
 		return err
 	}
@@ -161,19 +161,61 @@ func chaosOOM(args []string) error {
 	if err := os.WriteFile(filepath.Join(cg, "memory.swap.max"), []byte("0"), 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("关 %s 的 swap: %w", id, err)
 	}
+	// 有页缓存时 cur/2 可能只压到缓存、压不到匿名页：进程被直接回收拖慢但不被杀。
+	// 按匿名页算上限，保证下一次计费就超。
 	limit := oomLimit(cur)
-	// 写入低于当前用量的上限时，内核先回收，回收不动就在组内 OOM；写入本身可能返回 EBUSY
+	if st, err := os.ReadFile(filepath.Join(cg, "memory.stat")); err == nil {
+		if v, ok := statValue(string(st), "anon"); ok {
+			if anon, err := strconv.ParseInt(v, 10, 64); err == nil && anon > 8<<20 {
+				if l := oomLimit(anon); l < limit {
+					limit = l
+				}
+			}
+		}
+	}
+	// 写入低于当前用量的上限时，内核先在下次计费时回收；页缓存够多时会一直
+	// 直接回收（进程被拖慢但不会被杀），所以这里既要收紧上限，也要轮询而不是
+	// 睡死一个固定时长——12.12 的冻结检查就是 3s 内没等到 OOM 才判失败的。
 	if err := os.WriteFile(filepath.Join(cg, "memory.max"), []byte(strconv.FormatInt(limit, 10)), 0); err != nil && !errors.Is(err, unix.EBUSY) {
 		return fmt.Errorf("写 %s 的 memory.max: %w", id, err)
 	}
-	time.Sleep(*wait)
+	applied, _ := readInt(filepath.Join(cg, "memory.max"))
+	deadline := time.Now().Add(*wait)
 	after := before
-	if ev, err := os.ReadFile(filepath.Join(cg, "memory.events")); err == nil {
-		after, _ = memoryEvent(string(ev), "oom_kill")
+	for {
+		if ev, err := os.ReadFile(filepath.Join(cg, "memory.events")); err == nil {
+			after, _ = memoryEvent(string(ev), "oom_kill")
+		}
+		if after > before || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
-	fmt.Printf("chaos oom %s: memory.current=%d → memory.max=%d，%s 内 oom_kill 增加 %d\n",
-		id, cur, limit, *wait, after-before)
+	fmt.Printf("chaos oom %s: memory.current=%d → memory.max=%d（生效 %d），%s 内 oom_kill 增加 %d\n",
+		id, cur, limit, applied, *wait, after-before)
+	if after == before {
+		if st, err := os.ReadFile(filepath.Join(cg, "memory.stat")); err == nil {
+			for _, key := range []string{"anon", "file", "shmem"} {
+				if v, ok := statValue(string(st), key); ok {
+					fmt.Printf("  memory.stat %s=%s\n", key, v)
+				}
+			}
+		}
+		if ev, err := os.ReadFile(filepath.Join(cg, "memory.events")); err == nil {
+			fmt.Printf("  memory.events: %s\n", strings.TrimSpace(string(ev)))
+		}
+	}
 	return nil
+}
+
+// statValue 从 memory.stat 里取一个键的值，找不到返回 false。
+func statValue(stat, key string) (string, bool) {
+	for _, line := range strings.Split(stat, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == key {
+			return f[1], true
+		}
+	}
+	return "", false
 }
 
 func chaosHang(args []string) error {
