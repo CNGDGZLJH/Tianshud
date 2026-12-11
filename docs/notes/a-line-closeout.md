@@ -2,7 +2,7 @@
 
 ## 调度与通信真机测试
 
-在空闲的 openEuler 测试机接电运行。确认当前没有挂载 sched_ext 策略，环境中可用 `taskset`、Python 3 和 `stress-ng`。各测试使用专用 cgroup。CPU 对照会暂时切换整台测试机的调度器。若内核配置为 `CONFIG_PSI_DEFAULT_DISABLED=y`，启动时追加 `psi=1`，并确认 `/proc/pressure/memory` 和 `/sys/fs/cgroup/memory.pressure` 可读。通过 GRUB 临时编辑的参数仅对本次启动有效。
+在空闲的 openEuler 测试机接电运行。确认当前没有挂载 sched_ext 策略，环境中可用 `taskset`、Python 3 和 `stress-ng`。各测试使用专用 cgroup。CPU 对照会暂时切换整台测试机的调度器。若内核配置为 `CONFIG_PSI_DEFAULT_DISABLED=y`，启动时追加 `psi=1`，并确认 `/proc/pressure/memory` 和 `/sys/fs/cgroup/memory.pressure` 可读。通过 GRUB 临时编辑的参数仅对本次启动有效，永久做法见文末「`psi=1` 的持久化」一节。
 
 ```bash
 set -o pipefail
@@ -115,3 +115,25 @@ make setup && make check
 make scx
 sudo -E env TIANSHU_SCX_LOADER=$PWD/bin/scx_tianshu make closeout
 ```
+
+## `psi=1` 的持久化（2026-12-11）
+
+`CONFIG_PSI_DEFAULT_DISABLED=y` 的内核必须带 `psi=1` 启动，否则 `/proc/pressure` 和 cgroup 的 `memory.pressure` 都不出现，`TestCloseoutRealPSI` 直接失败。在 GRUB 菜单里按 `e` 加参数只对当次启动有效。
+
+本机是**非 BLS 布局**：`/boot/loader/entries` 为空、`/boot/grub2/grubenv` 里只有 `saved_entry`，启动项由 `grub2-mkconfig` 直接写进 `grub.cfg`。因此做法是确认 `/etc/default/grub` 的 `GRUB_CMDLINE_LINUX` 含 `psi=1`，再重建两份菜单：
+
+```bash
+sudo grub2-mkconfig -o /boot/grub2/grub.cfg
+sudo grub2-mkconfig -o /boot/efi/EFI/openEuler/grub.cfg
+```
+
+验证：`sudo grep -c 'psi=1' /boot/efi/EFI/openEuler/grub.cfg` 等于 openEuler 条目数（本机 3）；重启后 `cat /proc/cmdline` 含 `psi=1`、`ls /proc/pressure/` 有三个文件（cpu、io、memory）。重建后 `saved_entry` 要和菜单标题逐字一致，否则 GRUB 找不到条目会回退到第一项——本例两者都是 `openEuler (6.18.48-schedx2) 26.09`。
+
+若换到 BLS 布局的机器（`/boot/loader/entries/*.conf` 非空），实际命令行来自 `/boot/grub2/grubenv` 的 `kernelopts=`，`grub2-mkconfig` 在那种机器上只重建壳、不改命令行，要改成：
+
+```bash
+ko=$(sudo grub2-editenv /boot/grub2/grubenv list | sed -n 's/^kernelopts=//p')
+sudo grub2-editenv /boot/grub2/grubenv set kernelopts="$ko psi=1"
+```
+
+更彻底的做法是重编内核时 `scripts/config --disable PSI_DEFAULT_DISABLED`，让 PSI 默认开启，不再依赖启动参数。
