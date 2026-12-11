@@ -83,11 +83,13 @@
 - `GET /v1/agents/{id}/ctx`（表 2.1 之外加的）→ `{"agent", "version", "budget", "tokens", "blobs", "segments": [{"id", "kind", "role", "owner", "tokens", "refs", "taint", "full"}]}`，段按拼 prompt 的顺序，`full` 是存根指向的完整段。Agent 自己能看；不带 `X-Agent-Id` 的 root 客户端也能看（`tsctl ctx ID`）。
 - `POST /v1/agents` 带 `parent` 时默认按引用继承父 Agent 的视图，`"inherit_ctx": false` 时不继承。
 - 工具调用的回复多了 `swapped` 和 `exit_code`：`{"handle", "swapped", "exit_code"}`。命令跑完但退出码非零（测试没过、补丁打不上）时也回 200，输出（标准输出加标准错误）照样存段，`exit_code` 是命令的退出码，调用方按它判断成败；审计和 `tool.call` 事件的 `outcome` 是 `nonzero`。沙箱本身出错仍回 500，超时回 504。输出超过 2000 token 时 `swapped` 为 true，`handle` 是存根，完整内容用内置工具 `ctx_read` 按行读：`POST /v1/agents/{id}/tool` `{"name": "ctx_read", "args": {"id": 完整段 ID, "start": 1, "end": 50}}`。SDK 里是 `ctx.read(id, start, end)`。
+- 工具调用多了一种拒绝：403，`code` 为 `approval_required`。只在角色能力表写了 `approve_if_tainted` 并打开污点开关时出现（默认关）：Agent 视图里有不可信段时，这些工具一律拒绝，审批入口尚未开放（第 8 章 8.6 节）。
+- 任务状态多了只读字段 `mem_estimated`（可缺省）：为 true 表示 `demand.mem` 是按角色历史峰值估出来的，调用方没有声明。估计只用于准入，不写进 `memory.max`（第 4 章 4.5.3 节）。
 
 ## 数据结构
 
 - ACB：`internal/acb/acb.go`（JSON 字段名就是结构体 tag）
-- 任务：`internal/sched/task.go`
+- 任务：`internal/sched/dag.go` 的 `Task`
 - 消息：`internal/bus/bus.go` 的 `Message`
 - 上下文段与视图：`internal/ctxmgr/ctxmgr.go`
 - 事件：`internal/obs/obs.go` 的 `Event`
