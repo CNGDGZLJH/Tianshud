@@ -239,7 +239,7 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 		code = cmd.ProcessState.ExitCode()
 	}
 	if err != nil && os.Getenv("TIANSHU_M1_TRACE") == "1" {
-		fmt.Fprintf(os.Stderr, "agent exit: id=%s generation=%d pid=%d code=%d wait=%v\n", id, gen, cmd.Process.Pid, code, err)
+		fmt.Fprintf(os.Stderr, "%s agent exit: id=%s generation=%d pid=%d code=%d wait=%v\n", time.Now().Format("15:04:05.000"), id, gen, cmd.Process.Pid, code, err)
 	}
 
 	m.mu.Lock()
@@ -270,7 +270,11 @@ func (m *Manager) watch(id string, gen int, cmd *exec.Cmd) {
 	// 非零退出 = crash（表 3.2：→FAILED，交给 supervisor；0/1 语义歧义已按
 	// "0 正常 / 非 0 异常"实现，11.20 冻结前群里确认）
 	reason := "crash"
-	if total, e := m.cg.OOMKills(id); e == nil && total > m.oomBase[id] {
+	total, e := m.cg.OOMKills(id)
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		fmt.Fprintf(os.Stderr, "agent %s: oom_kill 计数 %d（基线 %d），events=%v\n", id, total, m.oomBase[id], e)
+	}
+	if e == nil && total > m.oomBase[id] {
 		reason = "oom"
 	}
 	_ = m.transitLocked(a, acb.Failed, reason)
@@ -422,27 +426,41 @@ func (m *Manager) Restart(id string) error {
 	}
 	m.gens[id]++ // 作废旧 watch
 	m.mu.Unlock()
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		fmt.Fprintf(os.Stderr, "%s restart 开始: id=%s state=%s restarts=%d\n", time.Now().Format("15:04:05.000"), id, a.State, a.Restarts)
+	}
 
 	if err := m.cg.Freeze(id, false); err != nil {
 		return fmt.Errorf("restart: thaw: %w", err)
 	}
-	// 清残留：仅当组内还有进程时才写 cgroup.kill。崩溃重启时失败进程已被
-	// watch 收尸、组已空——此时写 cgroup.kill 会白白递增 kill_seq，与紧随其后
-	// 的 clone3(CLONE_INTO_CGROUP) 撞车，把新生儿 SIGKILL（实测 TestOneForOne：
-	// 重启进程出生即 code=-1）。空组免 kill；非空（rest_for_one 兄弟）才 kill
-	// 并 drain 等被杀进程全部退出，再 fork。
-	if procs, _ := m.cg.Procs(id); len(procs) > 0 {
-		if err := m.cg.Kill(id); err != nil {
-			return fmt.Errorf("restart: kill leftovers: %w", err)
+	// 重启不沿用旧 cgroup：内核 6.18.48 的 kill_seq 比对有偏差——
+	// cgroup_css_set_fork()（kernel/cgroup/cgroup.c:6738）在 kargs->cgrp 尚未
+	// 赋值时读的是**父组**的 kill_seq，cgroup_post_fork()（:6937/:6976）却拿
+	// **目标组**的值去比；只要目标组被 cgroup.kill 过（kill_seq>0），二者永久
+	// 不等，之后 fork 进去的子进程出生即 SIGKILL（实测 code=-1，6 ms 内死亡，
+	// oom_kill 计数为 0）。所以先清空旧组再删掉重建，让新组的 kill_seq 归零。
+	if err := m.cg.Remove(id); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("restart: 清空旧 cgroup: %w", err)
+	}
+	if err := m.cg.Create(id); err != nil {
+		return fmt.Errorf("restart: 重建 cgroup: %w", err)
+	}
+	// 新目录的 cpu.weight 等回到默认值，按 ACB 里的额度重填一次。
+	if w := a.Quota.CPUWeight; w > 0 {
+		if err := m.cg.SetCPUWeight(id, w); err != nil {
+			return fmt.Errorf("restart: 恢复 cpu.weight: %w", err)
 		}
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			p, _ := m.cg.Procs(id)
-			if len(p) == 0 || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
+	}
+	if a.Quota.MemHigh > 0 {
+		_ = m.cg.SetMemHigh(id, a.Quota.MemHigh)
+	}
+	if a.Quota.MemMax > 0 {
+		if err := m.cg.SetMemMax(id, a.Quota.MemMax); err != nil {
+			return fmt.Errorf("restart: 恢复 memory.max: %w", err)
 		}
+	}
+	if a.Quota.PidsMax > 0 {
+		_ = m.cg.SetPidsMax(id, a.Quota.PidsMax)
 	}
 
 	f, err := m.cg.FD(id)
@@ -494,6 +512,9 @@ func (m *Manager) Restart(id string) error {
 		return err
 	}
 	go m.watch(id, gen, cmd)
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		fmt.Fprintf(os.Stderr, "%s restart 启动: id=%s generation=%d pid=%d\n", time.Now().Format("15:04:05.000"), id, gen, cmd.Process.Pid)
+	}
 	return nil
 }
 
@@ -603,6 +624,9 @@ func (m *Manager) UpdateUsage(id string) {
 		acb.CanTransit(a.State, acb.Failed)
 	m.mu.Unlock()
 
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" && (frozen || ferr != nil) {
+		fmt.Fprintf(os.Stderr, "%s 采样: id=%s state=%s frozen=%v ferr=%v suspending=%v hang=%v\n", time.Now().Format("15:04:05.000"), id, a.State, frozen, ferr, m.suspending[id], hang)
+	}
 	if !hang {
 		return
 	}

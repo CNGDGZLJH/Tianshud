@@ -123,7 +123,7 @@ func (m *Manager) Remove(name string) error {
 	return os.Remove(filepath.Join(m.Root, name))
 }
 
-// Procs 返回组内当前进程号（导出给 lifecycle 做"空组免 kill"判断）。
+// Procs 返回组内当前进程号（含尚未被收尸的僵尸）。
 func (m *Manager) Procs(name string) ([]int, error) { return m.procs(name) }
 
 // procs 读 cgroup.procs。
@@ -223,6 +223,9 @@ func (m *Manager) Frozen(name string) (bool, error) {
 // Kill 向组内全部进程发 SIGKILL。优先用 cgroup.kill（5.14+，原子且覆盖 fork 竞态），
 // 老内核退化为逐个 kill。
 func (m *Manager) Kill(name string) error {
+	if os.Getenv("TIANSHU_M1_TRACE") == "1" {
+		fmt.Fprintf(os.Stderr, "%s cgroup.kill: %s\n", time.Now().Format("15:04:05.000"), name)
+	}
 	err := m.writeIf(name, "cgroup.kill", "1")
 	if err == nil {
 		return nil
