@@ -218,6 +218,22 @@ stateDiagram-v2
 
 【待负责人确认】**策略目前都是缺省的 `one_for_one`。** `SetStrategy` 已经实现并有测试，但还没有调用方：任务定义和 `POST /v1/agents` 里没有写策略的字段。`escalate` 向上只冒泡一层（代码注释：“完整冒泡树在第 2 周与 bus/events 一起接”）。另外，回到检查点目前只回退 ACB 的步号，上下文视图和工作目录的回滚由第 5、6 章的检查点负责，两边怎么接在第 5 章写。
 
+### 3.6.4 实测：内核 `kill_seq` 缺陷与规避
+
+M2 组合用例暴露了一个内核缺陷：Agent 被外部 `SIGKILL` 之后，监督者每次重启出来的进程都在 6 ms 内以
+`code=-1`（`signal: killed`）退出，而 `memory.events` 的 `oom_kill` 始终为 0，全程也只写过一次 `cgroup.kill`。
+
+根因在 6.18.48 的 cgroup 代码。`clone3(CLONE_INTO_CGROUP)` 时，`cgroup_css_set_fork()` 第 6738 行读
+`kill_seq`，但 `kargs->cgrp` 要到第 6803 行才赋值，于是读成**父组**的值；`cgroup_post_fork()`
+第 6937/6976 行却拿**目标组**的值来比。两个组都没被 kill 过时都是 0，相安无事；目标组一旦被
+`cgroup.kill` 写过（`kill_seq` 变 1），两者永久不等，之后 fork 进去的子进程都会被内核立刻 `SIGKILL`。
+
+规避办法：`Restart` 不沿用旧 cgroup，先 `Remove` 清空并删除、再 `Create` 重建，新组 `kill_seq` 归零，
+然后按 `ACB.Quota` 重填 `cpu.weight`、`memory.high/max`、`pids.max`。这同时覆盖了 `rest_for_one` 里
+"兄弟被 `Kill` 后再重启"的同一条路径。修复后 `TestM2CombinationFaultSupervision` 通过：kill → 重启 →
+外部冻结 → `FAILED(hang)` → 再重启，旁观者全程不受影响。定位过程见
+`docs/notes/2026-12-12-m2-combination-tests.md`。
+
 ## 3.7 tianshud 自己崩了怎么办
 
 ### 3.7.1 对账
@@ -266,6 +282,9 @@ root 调用方（`tsctl`、运维脚本）可以操作任何 Agent；Agent 进�
 ## 3.9 局限性
 
 - **ACTING 状态没有记录**（3.4.3 节），观测面板分不出“在等模型”和“在跑工具”。
+- **“活着但没进展”检测不到**：3.6.3 的 hang 只认 `cgroup.freeze`（外部冻结、chaos 注入、PSI 挂起）。
+  进程还在跑、只是等不到消息或卡在死循环时，监督者看不出异常，只能靠任务的 `timeout_s` 兜底。
+  规划书想象的"按心跳/进度判定"尚未实现。
 - **监督策略不可配置**，实际都是 `one_for_one`；`escalate` 只上报一层（3.6.3 节）。
 - **`ctx_view`、`mailbox` 两个字段没有填写**（3.2.3 节）。
 - **Agent 退出后不释放上下文视图**：生命周期模块还没有退出回调，`ctxmgr.Release` 接不上（6.10 节同一条）。

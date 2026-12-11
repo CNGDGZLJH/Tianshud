@@ -6,7 +6,7 @@
 
 > **`tsctl spawn --sandbox 3` 未做，按退路验收。** 规划书第 5 章验收第 4 条希望"Agent 进程本身跑在 microVM 里"；天枢的做法是按能力表把**工具调用**送进 microVM——Agent 进程在宿主上，它发起的 L3 工具在它独占的 VM 里执行（5.3.2 节），API 的 `sandbox_level` 只记录在 ACB，不改变工具走哪一级。这样做的理由有两个：一是隔离的粒度应当跟着不可信输入走，不可信的是模型生成的命令和代码，而不是 Agent 进程本身；二是 Agent 进程需要和 `tianshud` 走 Unix socket、共享段和信箱，搬进 microVM 会把通信路径整体重做，收益只在"整个 Agent 被攻破"这一种场景，和风险不成比例。
 >
-> 验收改用两条脚本：`scripts/l3-accept.py`（经能力表让 coder 的 `bash` 在 microVM 里跑 pytest）和 `TestVMPoolL3`（快照池、`rm -rf /` 回滚、冷启动对照）。它们覆盖了第 4 条的实质要求：不可信代码在独立内核里执行、快照恢复显著快于冷启动、破坏后能回滚。`tsctl spawn --sandbox 3` 这一入口形式不再实现。
+> 验收改用两条脚本：`scripts/l3-accept.py`（经能力表让 coder 的 `bash` 在 microVM 里跑 pytest）和 `TestVMPoolL3`（快照池、`rm -rf /` 回滚、冷启动对照）。它们覆盖了第 4 条的实质要求：不可信代码在独立内核里执行、快照恢复显著快于冷启动、破坏后能回滚。`tsctl spawn` 后来补上了 `--sandbox 0..3`（12.11），`2/3` 在 `lifecycle.Spawn` 显式拒绝并提示按能力表走 L3，入口不再“假装”支持把 Agent 搬进 VM。
 
 ## 答辩口径（被问到就这样答）
 

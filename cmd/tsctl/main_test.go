@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -23,5 +24,13 @@ func TestSplitArgv(t *testing.T) {
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("splitArgv(%q) = %#v, want %#v", c.in, got, c.want)
 		}
+	}
+}
+
+// --sandbox 越界要在发请求之前就拒绝，别把非法级别递给守护进程。
+func TestSpawnRejectsBadSandboxLevel(t *testing.T) {
+	err := cmdSpawn([]string{"--cmd", "true", "--sandbox", "9"})
+	if err == nil || !strings.Contains(err.Error(), "0..3") {
+		t.Fatalf("--sandbox 9 期望被拒绝，得到 %v", err)
 	}
 }

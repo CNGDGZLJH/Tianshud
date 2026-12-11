@@ -74,6 +74,7 @@ func do(method, path string, body any, out any) error {
 func usage() {
 	fmt.Fprint(os.Stderr, `用法: tsctl [-sock PATH] <子命令>
   spawn   --role R --cmd "argv..." [--parent ID] [--policy P] [--cpu-weight N] [--mem-max BYTES]
+          [--sandbox 0..3]
   ps
   tree
   kill    ID [ID...]
@@ -150,9 +151,13 @@ func cmdSpawn(args []string) error {
 	policy := fs.String("policy", "default", "策略名")
 	cpuWeight := fs.Int("cpu-weight", 100, "cpu.weight")
 	memMax := fs.Int64("mem-max", 0, "memory.max bytes（0=不限）")
+	sandboxLevel := fs.Int("sandbox", 1, "沙箱级别 0 不隔离 / 1 进程级 / 2 容器 / 3 microVM（2、3 需要 microVM 后端）")
 	_ = fs.Parse(args)
 	if *cmdline == "" {
 		return fmt.Errorf("spawn 需要 --cmd")
+	}
+	if *sandboxLevel < 0 || *sandboxLevel > 3 {
+		return fmt.Errorf("spawn 的 --sandbox 只接受 0..3，收到 %d", *sandboxLevel)
 	}
 	var a acb.ACB
 	body := map[string]any{
@@ -160,6 +165,8 @@ func cmdSpawn(args []string) error {
 		"cmd":    splitArgv(*cmdline),
 		"quota":  map[string]any{"cpu_weight": *cpuWeight, "mem_max": *memMax},
 		"policy": *policy,
+
+		"sandbox_level": *sandboxLevel,
 	}
 	if *parent != "" {
 		body["parent"] = *parent
