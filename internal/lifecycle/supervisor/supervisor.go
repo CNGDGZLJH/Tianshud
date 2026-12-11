@@ -121,6 +121,7 @@ func (s *Supervisor) OnFailure(id, reason string) {
 		s.sleepBackoff(vid)
 		if err := s.lc.Restart(vid); err != nil {
 			// 起不来：标 EXITED(crash)，不再循环（防死循环）
+			slog.Warn("supervisor: 重启失败", "agent", vid, "err", err)
 			_ = s.lc.Transit(vid, acb.Exited, "crash")
 		}
 	}
