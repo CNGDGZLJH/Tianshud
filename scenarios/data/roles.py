@@ -46,6 +46,15 @@ ROLE_TOOLS = {
 }
 
 MAX_STEPS = 20  # 一次思考里最多调用几次模型
+# 护栏（12.11，天枢版和 B0 一字不差，tests 里核对）：模型把上一次失败的工具调用原样再发一次时不执行，
+# 改为提示它换写法。真模型下常见 f-string 里写了真换行、同一条报错重发十几次，一次失控就让 E2 的
+# token 翻几倍、掩盖机制本身的差别（docs/notes/2026-12-11-E2-token差.md）。8B 模型在 temperature 0 下常常
+# 不理提示、照样重发，所以连续拦下 MAX_REPEATS 次就按步数用完结束这次思考。
+MAX_REPEATS = 2
+REPEAT_HINT = (
+    "你这次的工具调用和上一次完全相同，上一次已经失败，这次没有执行。请先看上面的报错，换一种写法再调用"
+    "（例如命令里 Python 字符串中的换行要写成 \\n 转义，不要直接换行）。"
+)
 # 步数用完时 Analyst 交给 Reporter 的结论（两边一样）：不崩溃、不让后面的角色空等
 NO_RESULT = "没有算出结果：连续调用模型 {} 次仍没有结束。"
 MIN_SUBS, MAX_SUBS = 3, 5  # 子问题个数（9.1.2 节：3 到 5 个 Analyst）
@@ -77,17 +86,28 @@ def question_text(task: dict) -> str:
     return text
 
 
+def _sub_text(x) -> str:
+    """子问题数组的一个元素转成文字：对象取 question、sub、text 等键，没有就取第一个字符串值。"""
+    if isinstance(x, dict):
+        for k in ("question", "subquestion", "sub", "text", "content", "q"):
+            if isinstance(x.get(k), str) and x[k].strip():
+                return x[k].strip()
+        return next((v.strip() for v in x.values() if isinstance(v, str) and v.strip()), "")
+    return str(x).strip()
+
+
 def parse_subquestions(text: str) -> list[str]:
     """从 Coordinator 的回复里取子问题列表。
 
     首选 JSON 数组（可以包在 ```json 代码块里，前后有别的字也行）；不是 JSON 时退回按行拆，
-    去掉行首的编号和项目符号。最多取 MAX_SUBS 个。
+    去掉行首的编号和项目符号。最多取 MAX_SUBS 个。数组元素是对象时（模型常回
+    `[{"question": "…"}]`）取其中的文字，不把字典原样转成字符串交给 Analyst（12.11 发现）。
     """
     m = re.search(r"\[.*\]", text, re.S)
     if m:
         try:
             arr = json.loads(m.group(0))
-            subs = [str(x).strip() for x in arr if str(x).strip()]
+            subs = [s for s in (_sub_text(x) for x in arr) if s]
             if subs:
                 return subs[:MAX_SUBS]
         except ValueError:

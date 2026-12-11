@@ -176,6 +176,9 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	case e == nil:
 	case s.Cmd[0] == "grep" && errors.As(e, &exit) && exit.ExitCode() == 1:
 		// grep 没有匹配，不算失败
+	case s.Cmd[0] == "read_file" && errors.As(e, &exit) && exit.ExitCode() > 0:
+		// 文件不存在、是目录：head 的报错交回给模型（和 analyst、B0 一样），不当成执行器故障
+		return Result{ExitCode: exit.ExitCode(), Stdout: append(out.Bytes(), fmt.Sprintf("\n[退出码 %d]\n", exit.ExitCode())...)}, nil
 	case (s.Cmd[0] == "test" || s.Cmd[0] == "apply") && errors.As(e, &exit) && exit.ExitCode() > 0:
 		// 测试没过、补丁打不上：输出对模型有用，按非零退出码返回（被信号杀死的仍算执行失败）
 		return Result{ExitCode: exit.ExitCode(), Stdout: out.Bytes()}, nil

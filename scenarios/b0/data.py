@@ -99,7 +99,8 @@ class Team:
     def fan_out(self, state: State) -> list[Send]:
         sends = []
         for k, sub in enumerate(state["subs"], 1):
-            # Coordinator → Analyst 的派活消息：数据说明整段复制 + 子问题
+            # Coordinator → Analyst 的派活消息：数据说明整段复制 + 子问题。这条 Mail 只用来计字节（E5），
+            # 不真的投递：Analyst 的历史在 analyst() 里自己加数据说明。改数据说明的放法时两处要一起改。
             mail = Mail(
                 f"analyst-{k}", f"{self.tag}{sub_tag(k)}\n子问题：{sub}", [{"role": "user", "content": self.data_desc}]
             )
@@ -152,6 +153,8 @@ def run(args, usage: Usage | None = None) -> dict:
     backend = Backend.from_config(args.backend)
     if args.base_url:
         backend.base_url = args.base_url
+    if getattr(args, "max_inflight", 0):
+        backend.max_inflight = args.max_inflight
     workroot = Path(args.workroot)
     workroot.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f"b0-{task['id']}-", dir=workroot))
@@ -203,6 +206,7 @@ def parse(argv=None):
     ap.add_argument("--task", required=True, help="scenarios/data/tasks/ 下的任务 ID")
     ap.add_argument("--backend", default="", help="configs/dev.yaml 里的后端名（默认 gateway.default）")
     ap.add_argument("--base-url", default="", help="覆盖后端地址")
+    ap.add_argument("--max-inflight", type=int, default=0, help="覆盖后端的并发上限（E2 让 B0 和天枢网关一样）")
     ap.add_argument("--max-concurrency", type=int, default=5, help="同时跑几个 Analyst")
     ap.add_argument("--exp", default="data")
     ap.add_argument("--config", default="B0")

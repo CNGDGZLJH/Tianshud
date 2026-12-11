@@ -122,9 +122,11 @@ func runAnalyst(ctx context.Context, dir string, s Spec) (Result, error) {
 		return res, ctx.Err()
 	}
 	var exit *exec.ExitError
-	if s.Cmd[0] == "analyze" && errors.As(err, &exit) {
-		// 脚本跑完但退出码非零（语法错误、异常）：和 !51 的工具非零退出一样，输出照样交回去，
-		// 模型要看报错才能改代码。12.10 真模型复验时这里报 500，Analyst 看不到报错，原样重试到步数用完。
+	if errors.As(err, &exit) {
+		// 脚本跑完但退出码非零（语法错误、异常），或 read_file 的文件不存在：和 !51 的工具非零退出一样，
+		// 输出照样交回去，模型要看报错才能改。12.10 真模型复验时 analyze 这里报 500，Analyst 看不到报错，
+		// 原样重试到步数用完；12.11 查 E2 的 token 差时发现 read_file 读错路径也只回「工具执行失败」，
+		// B0 却带着原因，两边不对等（docs/notes/2026-12-11-E2-token差.md）。
 		res.ExitCode = exit.ExitCode()
 		res.Stdout = append(res.Stdout, fmt.Sprintf("\n[退出码 %d]\n", res.ExitCode)...) // 和通用 bash 一样
 		return res, nil

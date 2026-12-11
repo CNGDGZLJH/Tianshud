@@ -5,8 +5,10 @@
   list_dir(path=".")     列出直接子项，目录以 / 结尾
   grep(pattern, path=".") 在 .py 文件里按固定文本搜索，输出「路径:行号:内容」
   bash(cmd)              在工作目录里执行，返回标准输出
-失败的语义也和天枢一样：非零退出返回 500「工具执行失败」，超时 504，参数不对 400，
-不在角色的工具表里 403（天枢由 policies/<角色>.yaml 判定）。
+失败的语义也和天枢一样：命令跑完但退出码非零时（read_file 的文件不存在也算），输出和「[退出码 N]」照样
+交回给模型（天枢 !51、12.10 的 analyze、12.11 的 read_file）；read_file 和天枢一样用 `head -c 1048576`
+读，报错原文一字不差。执行器本身出错 500「工具执行失败」，超时 504，参数不对 400，不在角色的工具表里 403
+（天枢由 policies/<角色>.yaml 判定）。
 
 负责人：安南。
 """
@@ -41,18 +43,24 @@ def run_tool(workdir: str | Path, name: str, args: dict, allowed: list[str]) -> 
 
     try:
         if name == "read_file":
-            return inside(args["path"]).read_text(encoding="utf-8")
-        if name == "list_dir":
+            inside(args["path"])
+            argv = ["head", "-c", "1048576", "--", args["path"]]
+        elif name == "list_dir":
             d = inside(args.get("path", "."))
             return "\n".join(sorted(x.name + ("/" if x.is_dir() else "") for x in d.iterdir() if x.name != ".git"))
-        if name in ("grep", "bash"):
+        if name in ("read_file", "grep", "bash"):
             if name == "grep":
                 inside(args.get("path", "."))
                 argv = ["grep", "-rn", "-F", "--include=*.py", args["pattern"], args.get("path", ".")]
-            else:
+            elif name == "bash":
                 argv = ["bash", "-c", args["cmd"]]
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            r = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=TOOL_TIMEOUT_S)
+            if name == "read_file":
+                env["LC_ALL"] = "C.UTF-8"  # 报错用英文原文，和天枢沙箱里一样
+            r = subprocess.run(argv, cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=TOOL_TIMEOUT_S)
+            if name == "grep" and r.returncode == 1:
+                return r.stdout  # 没有匹配不算失败（和天枢的工作区执行器一样）
             if r.returncode != 0:
                 # 和天枢一样（!51、12.10 的 analyze）：命令跑完但退出码非零时输出照样交回，附上退出码
                 return r.stdout + r.stderr + f"\n[退出码 {r.returncode}]\n"

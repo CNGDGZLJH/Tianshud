@@ -4,10 +4,11 @@
 
 南极帕尔默站长期生态研究项目（Palmer Station LTER）2007–2009 年在三座岛上测量的成年企鹅数据，
 由 Kristen Gorman 博士采集，Allison Horst 等人整理成 palmerpenguins 数据集，许可证 CC0 1.0（公有领域）。
-本文件取自 palmerpenguins 仓库的 `inst/extdata/penguins.csv`，未做修改，MD5 为 `a06a0210251465a86fb970018292304d`。
+工作目录里的 `penguins.csv` 就是 palmerpenguins 数据集原始的 CSV 文件，未做修改，MD5 为 `a06a0210251465a86fb970018292304d`。
 
 ## 文件格式
 
+- 文件就在工作目录里，路径是 `penguins.csv`（没有子目录）。
 - 逗号分隔，UTF-8，第一行是列名，共 344 行数据（每行一只企鹅）。
 - 缺失值写成 `NA`。计算平均值、相关系数等统计量时，先去掉相关列为 `NA` 的行。
 - 只用 Python 标准库就能读：`csv.DictReader(open("penguins.csv"))`，读出来的值都是字符串，数值列要自己转成 `float`。

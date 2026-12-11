@@ -55,12 +55,13 @@ B0 **没有**的正是要量的天枢机制：没有共享段（别人发来的�
 **场景二**（`data.py`）：`START → coordinator →（Send × N）→ analyst → reporter → END`，是 LangGraph 的 map-reduce 写法。
 任务格式、数据、判分见 `scenarios/data/README.md`。
 
-## 已知情况（2026-12-03）
+## 口径说明（12.10 刘金河审查，12.11 落实）
 
-- **真模型实测**：用 3090 上的 Qwen3-8B（vLLM）跑场景二的 data-001、data-005，流程完整跑通（原生 tool_calls 能解析和执行），
-  但判分没过：Analyst 写的单行 `python -c` 有语法错误，`bash` 失败时只返回「工具执行失败」，看不到报错，模型改不过来，
-  最后自己估了数字。这一点天枢版也一样，因为两边的工具语义相同。等王浩的受限执行器定下 `bash` 的失败返回（是否带 stderr、退出码）以后，`hosttools.py` 跟着改成一样。
-- vLLM 0.8.5 的 V1 引擎在 usage 里不填 `cached_tokens`（`scripts/vllm-3090.sh` 已加 `--enable-prompt-tokens-details`，升级以后才生效），
-  在 vLLM 上 `tokens_cached` 列会是 0，命中率先从 `/metrics` 取（`bench/vllm_metrics.py`）。DeepSeek 和模拟服务没有这个问题。
-- 场景二的天枢版（Coordinator、Analyst、Reporter 的 Agent 程序和 run.py）还没写，要和这里用同样的消息布局：
-  每个 Agent 是「系统说明 → 数据说明 → 『任务标记 子问题标记\n子问题：…』」，Reporter 是「任务标记\n分析问题：…」加每条「子问题 k：…\n结论」。
+审查记录见 `docs/notes/2026-12-10-b0-review.md`，结论是同意把 B0 作为 E2、E4、E5、E6 的基线。报告里引用 B0 的数字时注意：
+
+- **`p95_latency_ms` 两边不可比。** B0 填的是客户端 HTTP 往返，天枢版这一列一直为空。E7 用 `bench/e7_noop.py` 和 eBPF 探针单独量，不读这一列；报告里不要拿它做天枢和 B0 的对比。
+- **超时语义不同。** B0 的超时只在发模型请求前检查，单个工具最长 120 秒，累计可以超过 `task["timeout_s"]`；天枢是任务超时后守护进程杀掉整个 Agent 树、任务记 FAILED。E2、E5 不受影响；E4 若补 B0 档，成功率对比要写明「B0 的超时是模型侧截断，天枢是进程被杀」。
+- **`oom`、`restarts` 恒为 0，`cost_cny` 为空。** 符合「没有天枢机制」的定义，不拿这几列做 E4 对比。
+- **场景一的成功率可能受沙箱策略影响。** 天枢的 `bash` 走 L1 白名单（`configs/m1-policies`），B0 直接在宿主 shell 跑。天枢拒了某条命令导致失败，是能力表加沙箱的效果，不是上下文机制的效果，E2 报告里要分开说。
+- **工具失败的返回两边一字不差**（12.11）：命令非零退出、`read_file` 读不存在的文件，都交回报错原文加 `[退出码 N]`；上一次失败的调用原样再发时不执行、提示换写法（`agent.REPEAT_HINT`）。见 `docs/notes/2026-12-11-E2-token差.md`。
+- **vLLM 0.8.5 的 V1 引擎不在 usage 里填缓存命中。** 用 V1 起的 vLLM 上 `tokens_cached` 是 0；正式 E2 用 V0 引擎起（`VLLM_USE_V1=0`），见 `bench/experiments/E2.yaml`。

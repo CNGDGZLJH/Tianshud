@@ -49,7 +49,7 @@ func TestM1RoleWorkspace(t *testing.T) {
 	lookup := func(string) (string, error) { return dir, nil }
 	ws := &sandbox.WorkspaceRunner{Root: root, Lookup: lookup}
 	runner := &sandbox.BashRunner{Root: root, Lookup: lookup, Next: ws, SnapshotRoot: t.TempDir()}
-	ex := Executor{Policies: policies, Tools: map[string]ToolBuilder{"bash": BuildBash, "grep": BuildGrep}, Runners: []sandbox.Runner{runner}}
+	ex := Executor{Policies: policies, Tools: map[string]ToolBuilder{"bash": BuildBash, "grep": BuildGrep, "read_file": BuildReadFile}, Runners: []sandbox.Runner{runner}}
 	call := func(role, tool string, args map[string]any) string {
 		t.Helper()
 		res, err := ex.RunTool(context.Background(), "a", role, tool, args)
@@ -60,6 +60,11 @@ func TestM1RoleWorkspace(t *testing.T) {
 	}
 	if out := call("planner", "grep", map[string]any{"pattern": "value", "path": "."}); !strings.Contains(out, "demo.py") {
 		t.Fatal(out)
+	}
+	// 读不存在的文件：交回 head 的报错和退出码（和 analyst、B0 一样），不报 500
+	if res, err := ex.RunTool(context.Background(), "a", "planner", "read_file", map[string]any{"path": "nope.py"}); err != nil || res.ExitCode != 1 ||
+		!strings.Contains(string(res.Stdout), "No such file or directory") || !strings.Contains(string(res.Stdout), "[退出码 1]") {
+		t.Fatalf("read_file 读不存在的文件：%q %d %v", res.Stdout, res.ExitCode, err)
 	}
 	patch := "git apply <<'EOF'\n--- a/humanize/demo.py\n+++ b/humanize/demo.py\n@@ -1 +1 @@\n-value = 1\n+value = 2\nEOF"
 	call("coder", "bash", map[string]any{"cmd": patch})
@@ -172,6 +177,11 @@ print("home" if os.path.exists("/root") and os.listdir("/root") else "nohome")`)
 	// read_file 能读数据文件
 	if res, err = ex.RunTool(context.Background(), "a", "analyst", "read_file", map[string]any{"path": "penguins.csv"}); err != nil || string(res.Stdout) != csv {
 		t.Fatalf("read_file：%q %v", res.Stdout, err)
+	}
+	// 读不存在的文件：报错原文和退出码交回给模型（和 B0 的 hosttools 一字不差），不报 500
+	if res, err = ex.RunTool(context.Background(), "a", "analyst", "read_file", map[string]any{"path": "inst/x.csv"}); err != nil || res.ExitCode != 1 ||
+		string(res.Stdout) != "head: cannot open 'inst/x.csv' for reading: No such file or directory\n\n[退出码 1]\n" {
+		t.Fatalf("read_file 读不存在的文件：%q %d %v", res.Stdout, res.ExitCode, err)
 	}
 	// tester、coder 不能借 analyst 的路径；目录里出现隐藏文件就拒绝
 	if _, err = ex.RunTool(context.Background(), "a", "analyst", "bash", map[string]any{"cmd": "git diff"}); err == nil {

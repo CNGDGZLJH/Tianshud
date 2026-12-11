@@ -50,6 +50,8 @@ def test_parse_subquestions():
     assert parse_subquestions('["甲？", "乙？", "丙？"]') == ["甲？", "乙？", "丙？"]
     assert parse_subquestions('好的：\n```json\n["甲", "乙"]\n```') == ["甲", "乙"]
     assert parse_subquestions("1. 甲\n2、乙\n- 丙\n") == ["甲", "乙", "丙"]
+    # 模型回对象数组时取文字，不把字典原样交给 Analyst
+    assert parse_subquestions('[{"question": "甲？"}, {"id": 2, "sub": "乙？"}, {"k": "丙"}]') == ["甲？", "乙？", "丙"]
     assert len(parse_subquestions(json.dumps([str(i) for i in range(9)]))) == MAX_SUBS
     assert parse_subquestions("") == []
 
