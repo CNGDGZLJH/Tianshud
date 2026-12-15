@@ -86,8 +86,9 @@ def stop(p: subprocess.Popen | None):
             p.wait()
 
 
-def daemon_config(arm: str, budget: int, inflight: int, data_dir: str, workroot: str,
-                  backend: str = "mock", base_url: str = "") -> dict:
+def daemon_config(
+    arm: str, budget: int, inflight: int, data_dir: str, workroot: str, backend: str = "mock", base_url: str = ""
+) -> dict:
     """以 configs/m1.yaml 为底（M1 受限执行器和它的能力表），叠上这一档的上下文开关。
 
     12.10 起不再用 dev.yaml：dev.yaml 是正式能力表，coder 的 bash 要在 L3 里跑，没配 L3 的机器上
@@ -141,7 +142,9 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=8000, help="swap、affinity 两档的视图预算（token）")
     ap.add_argument("--inflight", type=int, default=2, help="模拟服务后端的并发上限（几档相同）")
     ap.add_argument("--cache-blocks", type=int, default=400, help="模拟服务前缀缓存的容量（块，每块 128 字符）")
-    ap.add_argument("--backend", default="mock", help="mock（默认，起模拟服务）或 configs/dev.yaml 里的真模型后端名，如 vllm")
+    ap.add_argument(
+        "--backend", default="mock", help="mock（默认，起模拟服务）或 configs/dev.yaml 里的真模型后端名，如 vllm"
+    )
     ap.add_argument("--base-url", default="", help="真模型后端的地址，如 http://10.0.2.2:18000/v1")
     ap.add_argument("--probes", choices=["off", "on"], default="off", help="E7：是否加载 eBPF 探针（只对天枢各档）")
     ap.add_argument("--label", default="", help="CSV 的 config 列写什么（默认档名；E7 写 probe-off、probe-on）")
@@ -163,7 +166,18 @@ def main() -> int:
         if a.backend == "mock":
             mock = subprocess.Popen(mock_cmd, cwd=REPO, stdout=open(logs / "mock.log", "w"), stderr=subprocess.STDOUT)
             wait_for(mock_up, what="模拟服务")
-        common = ["--task", a.task, "--exp", a.exp, "--config", a.label or a.arm, "--seed", str(a.seed), "--run", str(a.run)]
+        common = [
+            "--task",
+            a.task,
+            "--exp",
+            a.exp,
+            "--config",
+            a.label or a.arm,
+            "--seed",
+            str(a.seed),
+            "--run",
+            str(a.run),
+        ]
         if a.header:
             common.append("--header")
         if a.arm == "B0":
@@ -178,8 +192,9 @@ def main() -> int:
             cfg_path = logs / "tianshud.yaml"
             cfg_path.write_text(
                 yaml.safe_dump(
-                    daemon_config(a.arm, a.budget, a.inflight, str(logs / "data"), str(logs / "work"),
-                                  a.backend, a.base_url),
+                    daemon_config(
+                        a.arm, a.budget, a.inflight, str(logs / "data"), str(logs / "work"), a.backend, a.base_url
+                    ),
                     allow_unicode=True,
                 ),
                 encoding="utf-8",

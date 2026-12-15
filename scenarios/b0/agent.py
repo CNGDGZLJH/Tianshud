@@ -15,10 +15,9 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-
-import re
 
 from .hosttools import ToolError, run_tool
 from .llm import LLM
@@ -33,7 +32,6 @@ REPEAT_HINT = (
     "（例如命令里 Python 字符串中的换行要写成 \\n 转义，不要直接换行）。"
 )
 _NONZERO = re.compile(r"\n\[退出码 -?\d+\]\n$")  # hosttools 给非零退出加的尾巴
-
 
 
 class StepLimitError(RuntimeError):

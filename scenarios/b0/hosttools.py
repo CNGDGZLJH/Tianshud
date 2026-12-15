@@ -57,8 +57,9 @@ def run_tool(workdir: str | Path, name: str, args: dict, allowed: list[str]) -> 
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             if name == "read_file":
                 env["LC_ALL"] = "C.UTF-8"  # 报错用英文原文，和天枢沙箱里一样
-            r = subprocess.run(argv, cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace",
-                               timeout=TOOL_TIMEOUT_S)
+            r = subprocess.run(
+                argv, cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=TOOL_TIMEOUT_S
+            )
             if name == "grep" and r.returncode == 1:
                 return r.stdout  # 没有匹配不算失败（和天枢的工作区执行器一样）
             if r.returncode != 0:

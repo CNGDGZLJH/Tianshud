@@ -269,16 +269,12 @@ def test_repeat_failed_call_not_executed(tmp_path):
 
 def test_repeat_hint_same_everywhere():
     """护栏的提示在天枢两个场景和 B0 里一字不差。"""
-    from b0.agent import REPEAT_HINT as b0_hint
-    from common import REPEAT_HINT as swe_hint  # scenarios/swe/agents/common.py（b0.swe 已加进 sys.path）
-    from roles import REPEAT_HINT as data_hint
+    import b0.agent as b0_agent
+    import common as swe_common  # scenarios/swe/agents/common.py（b0.swe 已加进 sys.path）
+    import roles as data_roles
 
-    assert b0_hint == data_hint == swe_hint
-    from b0.agent import MAX_REPEATS as b0_max
-    from common import MAX_REPEATS as swe_max
-    from roles import MAX_REPEATS as data_max
-
-    assert b0_max == swe_max == data_max == 2
+    assert b0_agent.REPEAT_HINT == data_roles.REPEAT_HINT == swe_common.REPEAT_HINT
+    assert b0_agent.MAX_REPEATS == swe_common.MAX_REPEATS == data_roles.MAX_REPEATS == 2
 
 
 def test_repeat_failed_call_gives_up(tmp_path):
