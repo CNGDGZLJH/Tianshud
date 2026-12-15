@@ -14,7 +14,15 @@ bench/run.py 按 experiments/E2.yaml、E5.yaml 的 grid 调它，每次运行都
     affinity  再开网关的缓存亲和出队
 
 模拟服务开模拟延迟（预填按未命中的 token 计时），前缀缓存给一个 LRU 容量（--cache-blocks），
-不然缓存永远不淘汰，亲和一档看不出差别。几档的模拟服务参数、网关并发上限都一样。
+不然缓存永远不淘汰，亲和一档看不出差别。几档的模拟服务参数、后端并发上限都一样（B0 也用 --inflight）。
+
+正式 E2 用真模型（第 10 章 10.6 节）：--backend vllm --base-url http://10.0.2.2:18000/v1，不起模拟服务，
+天枢网关和 B0 都直连这个地址。vLLM 要用 V0 引擎起（VLLM_USE_V1=0），0.8.5 的 V1 引擎不在 usage 里回报
+缓存命中（docs/notes/2026-12-11-E2-token差.md）。
+
+E7 的场景级开销（experiments/E7-scene.yaml）：--probes on 时先 `tsbpf load` 加载 eBPF 探针和 LSM，
+tianshud 带 TIANSHU_BPF_PIN 起来，Agent 的 cgroup 自动受管；off 不加载。配 --no-delay 让模拟服务不模拟延迟，
+总时间主要是 tianshud、沙箱和工具进程，探针的开销才显得出来。
 tianshud 要 root（/run/tianshu 下的套接字），在 openEuler 虚拟机里跑。
 """
 
@@ -36,6 +44,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 SOCK = "/run/tianshu/tianshud.sock"
+BPF_PIN = "/sys/fs/bpf/tianshu-arm"
 MOCK_PORT = 8900
 
 ARMS = {
@@ -77,7 +86,9 @@ def stop(p: subprocess.Popen | None):
             p.wait()
 
 
-def daemon_config(arm: str, budget: int, inflight: int, data_dir: str, workroot: str) -> dict:
+def daemon_config(
+    arm: str, budget: int, inflight: int, data_dir: str, workroot: str, backend: str = "mock", base_url: str = ""
+) -> dict:
     """以 configs/m1.yaml 为底（M1 受限执行器和它的能力表），叠上这一档的上下文开关。
 
     12.10 起不再用 dev.yaml：dev.yaml 是正式能力表，coder 的 bash 要在 L3 里跑，没配 L3 的机器上
@@ -91,11 +102,18 @@ def daemon_config(arm: str, budget: int, inflight: int, data_dir: str, workroot:
     ctx = cfg.setdefault("context", {})
     ctx.update(layout=a["layout"], swap_out=a["swap_out"], compress=a["compress"])
     ctx["budget"] = budget if a["compress"] != "off" else 0
+    if backend != "mock":
+        # m1.yaml 只有模拟后端：真模型的后端定义取 dev.yaml 里同名的那一个，只换地址
+        dev = yaml.safe_load((REPO / "configs" / "dev.yaml").read_text(encoding="utf-8"))
+        b = next(x for x in dev["gateway"]["backends"] if x["name"] == backend)
+        if base_url:
+            b["base_url"] = base_url
+        cfg["gateway"]["backends"] = [b]
     for b in cfg["gateway"]["backends"]:
-        if b["name"] == "mock":
+        if b["name"] == backend:
             b["affinity_window"] = a["affinity"]
             b["max_inflight"] = inflight
-    cfg["gateway"]["default"] = "mock"
+    cfg["gateway"]["default"] = backend
     return cfg
 
 
@@ -124,6 +142,13 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=8000, help="swap、affinity 两档的视图预算（token）")
     ap.add_argument("--inflight", type=int, default=2, help="模拟服务后端的并发上限（几档相同）")
     ap.add_argument("--cache-blocks", type=int, default=400, help="模拟服务前缀缓存的容量（块，每块 128 字符）")
+    ap.add_argument(
+        "--backend", default="mock", help="mock（默认，起模拟服务）或 configs/dev.yaml 里的真模型后端名，如 vllm"
+    )
+    ap.add_argument("--base-url", default="", help="真模型后端的地址，如 http://10.0.2.2:18000/v1")
+    ap.add_argument("--probes", choices=["off", "on"], default="off", help="E7：是否加载 eBPF 探针（只对天枢各档）")
+    ap.add_argument("--label", default="", help="CSV 的 config 列写什么（默认档名；E7 写 probe-off、probe-on）")
+    ap.add_argument("--no-delay", action="store_true", help="模拟服务不模拟延迟（E7 用）")
     ap.add_argument("--header", action="store_true")
     a = ap.parse_args()
     a.scenario = a.scenario or ("data" if a.task.startswith("data-") else "swe")
@@ -131,18 +156,35 @@ def main() -> int:
     py = sys.executable
     logs = Path(tempfile.mkdtemp(prefix="arm-"))
     mock_cmd = [py, "tools/mock_llm.py", "--port", str(MOCK_PORT), "--cache-blocks", str(a.cache_blocks)]
+    if a.no_delay:
+        mock_cmd.append("--no-delay")
     for s in SCRIPTS[a.scenario]:
         mock_cmd += ["--script", f"tools/scripts/{s}.json"]
     mock = daemon = None
+    probes_loaded = False
     try:
-        mock = subprocess.Popen(mock_cmd, cwd=REPO, stdout=open(logs / "mock.log", "w"), stderr=subprocess.STDOUT)
-        wait_for(mock_up, what="模拟服务")
-        common = ["--task", a.task, "--exp", a.exp, "--config", a.arm, "--seed", str(a.seed), "--run", str(a.run)]
+        if a.backend == "mock":
+            mock = subprocess.Popen(mock_cmd, cwd=REPO, stdout=open(logs / "mock.log", "w"), stderr=subprocess.STDOUT)
+            wait_for(mock_up, what="模拟服务")
+        common = [
+            "--task",
+            a.task,
+            "--exp",
+            a.exp,
+            "--config",
+            a.label or a.arm,
+            "--seed",
+            str(a.seed),
+            "--run",
+            str(a.run),
+        ]
         if a.header:
             common.append("--header")
         if a.arm == "B0":
             script = "scenarios/b0/swe.py" if a.scenario == "swe" else "scenarios/b0/data.py"
-            cmd = [py, script, "--backend", "mock", *common]
+            cmd = [py, script, "--backend", a.backend, "--max-inflight", str(a.inflight), *common]
+            if a.base_url:
+                cmd += ["--base-url", a.base_url]
             if a.scenario == "data":
                 cmd += ["--max-concurrency", "5"]
             env = dict(os.environ)
@@ -150,16 +192,25 @@ def main() -> int:
             cfg_path = logs / "tianshud.yaml"
             cfg_path.write_text(
                 yaml.safe_dump(
-                    daemon_config(a.arm, a.budget, a.inflight, str(logs / "data"), str(logs / "work")),
+                    daemon_config(
+                        a.arm, a.budget, a.inflight, str(logs / "data"), str(logs / "work"), a.backend, a.base_url
+                    ),
                     allow_unicode=True,
                 ),
                 encoding="utf-8",
             )
             Path(SOCK).parent.mkdir(parents=True, exist_ok=True)
             Path(SOCK).unlink(missing_ok=True)
+            denv = dict(os.environ)
+            if a.probes == "on":
+                subprocess.run(["bin/tsbpf", "-pin", BPF_PIN, "unload"], cwd=REPO, capture_output=True)
+                subprocess.run(["bin/tsbpf", "-pin", BPF_PIN, "load"], cwd=REPO, check=True, capture_output=True)
+                probes_loaded = True
+                denv["TIANSHU_BPF_PIN"] = BPF_PIN
             daemon = subprocess.Popen(
                 ["bin/tianshud", "-config", str(cfg_path)],
                 cwd=REPO,
+                env=denv,
                 stdout=open(logs / "tianshud.log", "w"),
                 stderr=subprocess.STDOUT,
             )
@@ -174,6 +225,8 @@ def main() -> int:
     finally:
         stop(daemon)
         stop(mock)
+        if probes_loaded:
+            subprocess.run(["bin/tsbpf", "-pin", BPF_PIN, "unload"], cwd=REPO, capture_output=True)
 
 
 if __name__ == "__main__":

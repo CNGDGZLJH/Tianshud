@@ -11,7 +11,8 @@ import run  # noqa: E402
 
 def test_all_experiments_defined():
     ids = [e["id"] for e in run.load_experiments()]
-    assert ids == [f"E{i}" for i in range(1, 9)]
+    # E7-scene 是 E7 的第二部分（开关 eBPF 探针的场景总时间），单独一个文件，按文件名排在 E7 前面
+    assert ids == ["E1", "E2", "E3", "E4", "E5", "E6", "E7-scene", "E7", "E8"]
 
 
 def test_dry_run(capsys):

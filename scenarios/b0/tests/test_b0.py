@@ -217,6 +217,11 @@ def test_host_tools(tmp_path):
     assert run_tool(tmp_path, "bash", {"cmd": "echo hi"}, allowed) == "hi\n"
     # 退出码非零不算工具失败：输出和退出码交回给模型（和天枢一样）
     assert run_tool(tmp_path, "bash", {"cmd": "echo 没过 >&2; exit 3"}, allowed) == "没过\n\n[退出码 3]\n"
+    # read_file 读不存在的文件：和天枢沙箱里的 head 报错一字不差；grep 没匹配不算失败
+    assert run_tool(tmp_path, "read_file", {"path": "inst/x.csv"}, allowed) == (
+        "head: cannot open 'inst/x.csv' for reading: No such file or directory\n\n[退出码 1]\n"
+    )
+    assert run_tool(tmp_path, "grep", {"pattern": "不存在的文字"}, allowed) == ""
     for name, args, status in [
         ("read_file", {"path": "../etc/passwd"}, 403),
         ("read_file", {}, 400),
@@ -241,6 +246,52 @@ def test_tool_failure_goes_into_history(tmp_path):
         mock_llm.Handler.script = ["好的，任务完成。"]
     assert text == "知道了" and results == []
     assert a.messages[2] == {"role": "user", "content": "工具 read_file 没有成功（403）：路径不在仓库里"}
+
+
+def test_repeat_failed_call_not_executed(tmp_path):
+    """上一次失败的工具调用原样再发：不执行，提示换写法；换了参数照常执行（和天枢版 think 一样）。"""
+    from b0.agent import REPEAT_HINT
+
+    srv, url = mock([])
+    bad = '{"tool": "bash", "args": {"cmd": "exit 3"}}'
+    mock_llm.Handler.script = [bad, bad, '{"tool": "bash", "args": {"cmd": "echo ok"}}', "好了"]
+    mock_llm.Handler.turn = 0
+    try:
+        a = Agent("t-1", "coder", "【角色：coder】", LLM(Backend("m", url, "mock")), tmp_path, ["bash"])
+        text, results = a.think(["bash"], 6)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    users = [m["content"] for m in a.messages if m["role"] == "user"]
+    assert text == "好了" and len(results) == 2
+    assert users == ["工具结果：\n\n[退出码 3]\n", REPEAT_HINT, "工具结果：\nok\n"]
+
+
+def test_repeat_hint_same_everywhere():
+    """护栏的提示在天枢两个场景和 B0 里一字不差。"""
+    import b0.agent as b0_agent
+    import common as swe_common  # scenarios/swe/agents/common.py（b0.swe 已加进 sys.path）
+    import roles as data_roles
+
+    assert b0_agent.REPEAT_HINT == data_roles.REPEAT_HINT == swe_common.REPEAT_HINT
+    assert b0_agent.MAX_REPEATS == swe_common.MAX_REPEATS == data_roles.MAX_REPEATS == 2
+
+
+def test_repeat_failed_call_gives_up(tmp_path):
+    """连续拦下 MAX_REPEATS 次还在原样重发：按步数用完结束，不再把上下文越滚越长。"""
+    from b0.agent import StepLimitError
+
+    srv, url = mock([])
+    bad = '{"tool": "bash", "args": {"cmd": "exit 3"}}'
+    mock_llm.Handler.script = [bad, bad, bad, "不该走到这里"]
+    mock_llm.Handler.turn = 0
+    try:
+        a = Agent("t-1", "coder", "【角色：coder】", LLM(Backend("m", url, "mock")), tmp_path, ["bash"])
+        with pytest.raises(StepLimitError, match="连续 3 次"):
+            a.think(["bash"], 10)
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_parse_args_defaults():

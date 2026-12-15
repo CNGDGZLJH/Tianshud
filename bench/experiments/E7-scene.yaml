@@ -1,0 +1,20 @@
+# E7 第二部分：开关 eBPF 探针时场景的总完成时间差（规划书表 9.1）。
+# 天枢 share 档、模拟服务不模拟延迟（--no-delay），总时间主要是 tianshud、沙箱和工具进程；
+# probe-on 先 tsbpf load，tianshud 带 TIANSHU_BPF_PIN 起，Agent 的 cgroup 受管（bench/arm.py）。
+# 要 root、要 eBPF LSM（openEuler 虚拟机开机参数带 lsm=...,bpf），先 make build bpf。
+id: E7-scene
+title: 开销（场景级，开关 eBPF 探针）
+owner: 安南
+scenario: swe, data
+hypothesis: "eBPF 探针让场景总完成时间增加很少"
+metrics: [makespan_s]
+runner:
+  cmd: [.venv/bin/python, bench/arm.py, --exp, E7-scene, --task, "{task}", --arm, share, --label, "{config}",
+        --probes, "{probes}", --no-delay, --seed, "{seed}", --run, "{run}", --header]
+  timeout_s: 600
+grid:
+  probe-off: {probes: "off"}
+  probe-on: {probes: "on"}
+tasks: [humanize-001, humanize-002, toolz-001, toolz-002, inflection-001,
+        data-001, data-002, data-003, data-004, data-005]
+seeds: [1, 2, 3, 4, 5]

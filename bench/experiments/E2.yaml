@@ -1,17 +1,22 @@
-# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+# 规划书表 9.1。上下文机制逐项叠加：B0 → 只开共享 → 加稳定前缀 → 加换出压缩 → 加缓存亲和。
+# 端到端实验（第 10 章 10.4 节）：后端是 3090 上的 vLLM（Qwen3-8B-AWQ，关思考模式，temperature 0），
+# 要用 V0 引擎起，usage 里才有每个请求的缓存命中：
+#   ssh annan-3090 "VLLM_USE_V1=0 VLLM_GPU=<空卡> bash -s -- start" < scripts/vllm-3090.sh
+# 开发机上 ssh -L 0.0.0.0:18000:127.0.0.1:18000 annan-3090 转发，oe 虚拟机里经 10.0.2.2:18000 访问。
+# 几档的后端并发上限都是 --inflight（arm.py 默认 2，B0 同样用它）。
+# 种子只是重复次数：temperature 0 下 vLLM 并发批处理仍有数值不确定性（docs/notes/2026-12-11-E2-token差.md），
+# 所以每格重复 5 次，报均值和标准差。
 id: E2
 title: 上下文
 owner: 安南
 scenario: swe, data
 hypothesis: "引用共享、稳定前缀、换出压缩、缓存亲和逐项降低 token 和费用，不降低成功率"
 metrics: [tokens_prompt, tokens_cached, cost_cny, success]
-runner: null
-grid: {}
+runner:
+  cmd: [.venv/bin/python, bench/arm.py, --exp, E2, --task, "{task}", --arm, "{config}",
+        --seed, "{seed}", --run, "{run}", --backend, vllm, --base-url, "http://10.0.2.2:18000/v1", --header]
+  timeout_s: 1800
+grid: {B0: {}, share: {}, stable: {}, swap: {}, affinity: {}}
+tasks: [humanize-001, humanize-002, toolz-001, toolz-002, inflection-001,
+        data-001, data-002, data-003, data-004, data-005]
 seeds: [1, 2, 3, 4, 5]
-# 接上场景以后的写法（格式见 bench/run.py 开头的说明），例如：
-# runner:
-#   cmd: [python3, scenarios/swe/run.py, --task, "{task}", --exp, "{exp}", --config, "{config}",
-#         --seed, "{seed}", --run, "{run}", --header]
-#   timeout_s: 1800
-# grid: {B0: {}, share: {}, stable: {}, swap: {}, affinity: {}}
-# tasks: [humanize-001, humanize-002, toolz-001, toolz-002, toolz-003]

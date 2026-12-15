@@ -23,7 +23,7 @@ DATA = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DATA.parents[1] / "sdk" / "python"))
 sys.path.insert(0, str(DATA))
 
-from roles import MAX_STEPS  # noqa: E402
+from roles import MAX_REPEATS, MAX_STEPS, REPEAT_HINT  # noqa: E402
 
 import tianshu  # noqa: E402
 from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
@@ -79,19 +79,29 @@ class StepLimitError(RuntimeError):
 
 def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> str:
     """反复调用模型，模型要工具就执行工具，直到模型给出不调工具的回复（和场景一的 think 相同）。"""
+    failed_call, repeats = None, 0  # 上一次失败的 (工具名, 参数)；原样再发不执行（roles.REPEAT_HINT）
     for _ in range(MAX_STEPS):
         reply = me.llm(ctx, tools=tools)
         if reply.tool_call is None:
             return reply.text
         name, args = reply.tool_call.name, reply.tool_call.args
+        if failed_call == (name, args):
+            repeats += 1
+            if repeats >= MAX_REPEATS:
+                raise StepLimitError(f"{me.id} 连续 {repeats + 1} 次发出同一条失败的工具调用")
+            ctx.append("user", REPEAT_HINT)
+            continue
+        repeats = 0
         try:
             res = me.tool(name, **args)
         except DaemonNotImplementedError:
             raise
         except TianshuError as e:
             ctx.append("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
+            failed_call = (name, args)
             continue
         ctx.append_tool_result(res)
+        failed_call = (name, args) if res.get("exit_code") else None
     raise StepLimitError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
 
 

@@ -15,11 +15,23 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .hosttools import ToolError, run_tool
 from .llm import LLM
+
+# 护栏（12.11，天枢版和 B0 一字不差，tests 里核对）：模型把上一次失败的工具调用原样再发一次时不执行，
+# 改为提示它换写法。真模型下常见 f-string 里写了真换行、同一条报错重发十几次，一次失控就让 E2 的
+# token 翻几倍、掩盖机制本身的差别（docs/notes/2026-12-11-E2-token差.md）。8B 模型在 temperature 0 下常常
+# 不理提示、照样重发，所以连续拦下 MAX_REPEATS 次就按步数用完结束这次思考。
+MAX_REPEATS = 2
+REPEAT_HINT = (
+    "你这次的工具调用和上一次完全相同，上一次已经失败，这次没有执行。请先看上面的报错，换一种写法再调用"
+    "（例如命令里 Python 字符串中的换行要写成 \\n 转义，不要直接换行）。"
+)
+_NONZERO = re.compile(r"\n\[退出码 -?\d+\]\n$")  # hosttools 给非零退出加的尾巴
 
 
 class StepLimitError(RuntimeError):
@@ -68,14 +80,25 @@ class Agent:
         返回 (最后的回复, 这次思考里得到的工具结果消息)。
         """
         results: list[dict] = []
+        failed_call, repeats = None, 0  # 上一次失败的 (工具名, 参数)；原样再发不执行（REPEAT_HINT，和天枢版一样）
         for _ in range(max_steps):
             reply = self.llm.chat(self.id, self.messages, tools)
             self.add("assistant", reply.history)
             if reply.tool_call is None:
                 return reply.text, results
             name, args = reply.tool_call["name"], reply.tool_call["args"]
+            if failed_call == (name, args):
+                repeats += 1
+                if repeats >= MAX_REPEATS:
+                    raise StepLimitError(f"{self.id} 连续 {repeats + 1} 次发出同一条失败的工具调用")
+                self.add("user", REPEAT_HINT)
+                continue
+            repeats = 0
             try:
-                results.append(self.tool(name, **args))
+                msg = self.tool(name, **args)
+                results.append(msg)
+                failed_call = (name, args) if _NONZERO.search(msg["content"]) else None
             except ToolError as e:
                 self.add("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
+                failed_call = (name, args)
         raise StepLimitError(f"{self.id} 连续调用模型 {max_steps} 次仍没有结束")

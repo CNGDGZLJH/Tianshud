@@ -58,6 +58,15 @@ ROLE_TOOLS = {
 }
 
 MAX_STEPS = 20  # 一次思考里最多调用几次模型，防止剧本或模型出错时死循环
+# 护栏（12.11，天枢版和 B0 一字不差，tests 里核对）：模型把上一次失败的工具调用原样再发一次时不执行，
+# 改为提示它换写法。真模型下常见 f-string 里写了真换行、同一条报错重发十几次，一次失控就让 E2 的
+# token 翻几倍、掩盖机制本身的差别（docs/notes/2026-12-11-E2-token差.md）。8B 模型在 temperature 0 下常常
+# 不理提示、照样重发，所以连续拦下 MAX_REPEATS 次就按步数用完结束这次思考。
+MAX_REPEATS = 2
+REPEAT_HINT = (
+    "你这次的工具调用和上一次完全相同，上一次已经失败，这次没有执行。请先看上面的报错，换一种写法再调用"
+    "（例如命令里 Python 字符串中的换行要写成 \\n 转义，不要直接换行）。"
+)
 MAX_ROUNDS = 3  # Reviewer 最多打回几次，超过就放弃
 IDLE_S = 900  # 子 Agent 这么久收不到消息就自己退出，不留孤儿进程
 DONE = "收工"
@@ -110,20 +119,30 @@ def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> tuple[st
     把原因写进上下文让模型看到，接着想；tianshud 没实现的接口直接抛出。
     """
     handles: list[str] = []
+    failed_call, repeats = None, 0  # 上一次失败的 (工具名, 参数)；连续原样重发了几次
     for _ in range(MAX_STEPS):
         reply = me.llm(ctx, tools=tools)
         if reply.tool_call is None:
             return reply.text, handles
         name, args = reply.tool_call.name, reply.tool_call.args
+        if failed_call == (name, args):
+            repeats += 1
+            if repeats >= MAX_REPEATS:
+                raise RuntimeError(f"{me.id} 连续 {repeats + 1} 次发出同一条失败的工具调用")
+            ctx.append("user", REPEAT_HINT)
+            continue
+        repeats = 0
         try:
             res = me.tool(name, **args)
         except DaemonNotImplementedError:
             raise
         except TianshuError as e:
             ctx.append("user", f"工具 {name} 没有成功（{e.status}）：{e.message}")
+            failed_call = (name, args)
             continue
         ctx.append_tool_result(res)
         handles.append(res["handle"])
+        failed_call = (name, args) if res.get("exit_code") else None
     raise RuntimeError(f"{me.id} 连续调用模型 {MAX_STEPS} 次仍没有结束")
 
 
