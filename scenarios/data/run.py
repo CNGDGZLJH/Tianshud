@@ -38,7 +38,7 @@ from roles import question_text  # noqa: E402
 
 import tianshu  # noqa: E402
 
-EXTRA = ["task", "n_agents", "msg_bytes"]
+EXTRA = ["task", "n_agents", "msg_bytes", "msg_tokens"]
 POLL_S = 0.1
 
 
@@ -52,14 +52,30 @@ def bytes_key(agent_id: str) -> str:
     return f"data-bytes-{agent_id}"
 
 
-def msg_bytes(client: tianshu.Client, agents: list[dict]) -> int:
+def board_sum(client: tianshu.Client, agents: list[dict], key=None) -> int:
+    """把各 Agent 放在黑板上的计数加起来（key 是 bytes_key 或 tokens_key）。"""
+    key = key or bytes_key
     total = 0
     for a in agents:
         try:
-            total += int(client.request("GET", f"/v1/board/{bytes_key(a['id'])}").get("value") or 0)
+            total += int(client.request("GET", f"/v1/board/{key(a['id'])}").get("value") or 0)
         except tianshu.TianshuError:
             pass  # 没跑到退出的 Agent 没有记录
     return total
+
+
+def tokens_key(agent_id: str) -> str:
+    """黑板上放 Agent 发出 token 数的键，和 agents/common.py 的 tokens_key 相同。"""
+    return f"data-tokens-{agent_id}"
+
+
+def msg_bytes(client: tianshu.Client, agents: list[dict]) -> int:
+    return board_sum(client, agents, bytes_key)
+
+
+def msg_tokens(client: tianshu.Client, agents: list[dict]) -> int:
+    """Agent 之间消息的 token 数（正文加句柄 ID，计数见 scenarios/msgcount.py），实验 E5 和 B0 的 msg_tokens 比。"""
+    return board_sum(client, agents, tokens_key)
 
 
 def prepare(task: dict, work: Path) -> None:
@@ -165,6 +181,7 @@ def run(args) -> dict:
             "task": task["id"],
             "n_agents": len(mine),
             "msg_bytes": msg_bytes(client, mine),
+            "msg_tokens": msg_tokens(client, mine),
         }
     finally:
         if not args.keep:

@@ -49,7 +49,7 @@ _spec = importlib.util.spec_from_file_location("swe_run_for_b0", SWE / "run.py")
 swe_run = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(swe_run)
 
-EXTRA = ["task", "n_agents", "msg_bytes"]
+EXTRA = ["task", "n_agents", "msg_bytes", "msg_tokens"]
 
 
 class State(TypedDict, total=False):
@@ -71,9 +71,11 @@ class Team:
         self.base: list[dict] = []  # Coder 第一次收到的 issue 和计划（天枢版的 base_refs）
         self.rejects = 0
         self.msg_bytes = 0
+        self.msg_tokens = 0
 
     def deliver(self, mail: Mail) -> dict:
         self.msg_bytes += mail.nbytes()
+        self.msg_tokens += mail.ntokens()
         return {"mail": mail}
 
     # ---- 四个节点，对应 planner.py、coder.py、tester.py、reviewer.py ----
@@ -174,6 +176,7 @@ def run(args, usage: Usage | None = None) -> dict:
             "task": task["id"],
             "n_agents": len(team.agents),
             "msg_bytes": team.msg_bytes,
+            "msg_tokens": team.msg_tokens,
         }
     finally:
         if not args.keep:

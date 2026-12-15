@@ -16,11 +16,16 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .hosttools import ToolError, run_tool
-from .llm import LLM
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scenarios/，msgcount 在这里
+
+from msgcount import measure  # noqa: E402
+
+from .hosttools import ToolError, run_tool  # noqa: E402
+from .llm import LLM  # noqa: E402
 
 # 护栏（12.11，天枢版和 B0 一字不差，tests 里核对）：模型把上一次失败的工具调用原样再发一次时不执行，
 # 改为提示它换写法。真模型下常见 f-string 里写了真换行、同一条报错重发十几次，一次失控就让 E2 的
@@ -47,7 +52,11 @@ class Mail:
     attach: list[dict] = field(default_factory=list)
 
     def nbytes(self) -> int:
-        return len(self.text.encode()) + sum(len(m["content"].encode()) for m in self.attach)
+        return measure(self.text, [m["content"] for m in self.attach])[0]
+
+    def ntokens(self) -> int:
+        """和天枢版同一个计数函数（scenarios/msgcount.py），实验 E5 的 msg_tokens。"""
+        return measure(self.text, [m["content"] for m in self.attach])[1]
 
 
 class Agent:

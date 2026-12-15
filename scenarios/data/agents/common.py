@@ -22,7 +22,9 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DATA.parents[1] / "sdk" / "python"))
 sys.path.insert(0, str(DATA))
+sys.path.insert(0, str(DATA.parent))  # scenarios/，msgcount 在这里
 
+from msgcount import measure  # noqa: E402
 from roles import MAX_REPEATS, MAX_STEPS, REPEAT_HINT  # noqa: E402
 
 import tianshu  # noqa: E402
@@ -42,7 +44,13 @@ def bytes_key(agent_id: str) -> str:
     return f"data-bytes-{agent_id}"
 
 
+def tokens_key(agent_id: str) -> str:
+    """黑板上放这个 Agent 发出的消息 token 数的键（实验 E5，口径同 bytes_key，计数见 scenarios/msgcount.py）。"""
+    return f"data-tokens-{agent_id}"
+
+
 _sent_bytes = 0
+_sent_tokens = 0
 
 
 def send(
@@ -53,9 +61,11 @@ def send(
     和 B0 的 msg_bytes 口径对齐，只计 B0 里也计的两类消息：Coordinator → Analyst 的派活、Analyst → Reporter
     的结论；Coordinator 和 Reporter 之间的协调消息（B0 的图里是隐式的边）传 count=False。
     """
-    global _sent_bytes
+    global _sent_bytes, _sent_tokens
     if count:
-        _sent_bytes += len(text.encode()) + sum(len(r.encode()) for r in refs or [])
+        b, t = measure(text, refs)
+        _sent_bytes += b
+        _sent_tokens += t
     return me.send(to, text, refs=refs, kind=kind)
 
 
@@ -63,6 +73,7 @@ def exit_with(me: tianshu.Agent, result: str) -> None:
     """把累计的字节数放上黑板，再退出。"""
     try:
         me.board(bytes_key(me.id)).cas(0, _sent_bytes)
+        me.board(tokens_key(me.id)).cas(0, _sent_tokens)
     except TianshuError as e:
         print(f"记字节数失败：{e}", file=sys.stderr)
     me.exit(result=result)

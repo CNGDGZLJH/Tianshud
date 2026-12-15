@@ -118,16 +118,19 @@ def daemon_config(
 
 
 def add_bytes(out: str) -> str:
-    """E5 的画图脚本读 bytes 列：照抄场景输出的 msg_bytes（Agent 之间消息正文加句柄的字节数）。"""
+    """E5 的画图脚本读 bytes、tokens 两列：照抄场景输出的 msg_bytes、msg_tokens（Agent 之间消息正文加句柄的
+    字节数和 token 数）。"""
     rows = list(csv.reader(io.StringIO(out)))
     if not rows or "msg_bytes" not in rows[0]:
         return out
-    i = rows[0].index("msg_bytes")
+    pairs = [
+        (rows[0].index(src), dst) for src, dst in (("msg_bytes", "bytes"), ("msg_tokens", "tokens")) if src in rows[0]
+    ]
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow([*rows[0], "bytes"])
+    w.writerow([*rows[0], *(dst for _, dst in pairs)])
     for r in rows[1:]:
-        w.writerow([*r, r[i] if i < len(r) else ""])
+        w.writerow([*r, *(r[i] if i < len(r) else "" for i, _ in pairs)])
     return buf.getvalue()
 
 
