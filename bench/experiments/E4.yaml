@@ -1,4 +1,4 @@
-# 规划书表 9.1。runner 为空表示还没实现，make bench 会跳过。
+# 规划书表 9.1。三档 × 两个场景 × 四档故障概率，每格 5 个种子。
 id: E4
 title: 容错
 owner: 王浩
@@ -6,15 +6,40 @@ scenario: swe, synth
 hypothesis: "故障注入下天枢的任务成功率高于 B0，故障不扩散"
 metrics: [success, recovery_s, blast_radius]
 runner:
-  # 一次运行：起独立的模拟服务和 tianshud，跑一份场景三 e4 预设的负载（30 个 Agent），输出一行 CSV。
-  # --timeout 180：hang 故障睡 600 秒，现在没有心跳超时，等多久都等不到，180 秒足够其余节点跑完
-  cmd: [.venv/bin/python, bench/e4.py, --fault-prob, "{fault_prob}", --config, "{config}",
-        --seed, "{seed}", --run, "{run}", --timeout, "180", --header]
-  timeout_s: 1800
-# 规划书表 9.1：故障概率 0、5%、10%、20%。B0 对比还没做（场景三没有 B0 版本）
+  # 一次运行输出一行 CSV（bench/e4.py 文件头有列的定义）：
+  #   arm=tianshu 起独立的模拟服务和 tianshud；b0、b0r 只起模拟服务，交给 LangGraph 写的 B0（b0r 进程死了整体重试）。
+  #   scen=synth 是场景三 e4 预设（30 个 Agent）；scen=swe 是场景一的 20 个任务一起跑（bench/e4_swe.py）。
+  # --timeout 180：hang 故障睡 600 秒，两边都发现不了（监督树只管进程退出和 cgroup 被外部冻结），
+  #   180 秒足够其余部分跑完（场景三关键路径约 5 秒，场景一单个任务模拟服务下约 2 秒）。
+  # 和别人共用 openEuler 虚拟机时，设环境变量 E4_MEASURE_LOCK、E4_DAEMON_LOCK，每次运行自己排队取锁
+  #   （bench/e4.py 的 locked；见 docs/notes/2026-12-16-E4正式.md 的复跑命令）。timeout_s 含排队时间，所以放宽。
+  cmd: [.venv/bin/python, bench/e4.py, --arm, "{arm}", --scenario, "{scen}", --fault-prob, "{fault_prob}",
+        --config, "{config}", --seed, "{seed}", --run, "{run}", --timeout, "180", --header]
+  timeout_s: 7200
+# 规划书表 9.1：故障概率 0、5%、10%、20%
 grid:
-  p0: {fault_prob: 0}
-  p5: {fault_prob: 0.05}
-  p10: {fault_prob: 0.1}
-  p20: {fault_prob: 0.2}
+  tianshu-synth-p0: {arm: tianshu, scen: synth, fault_prob: 0}
+  b0-synth-p0: {arm: b0, scen: synth, fault_prob: 0}
+  b0r-synth-p0: {arm: b0r, scen: synth, fault_prob: 0}
+  tianshu-synth-p5: {arm: tianshu, scen: synth, fault_prob: 0.05}
+  b0-synth-p5: {arm: b0, scen: synth, fault_prob: 0.05}
+  b0r-synth-p5: {arm: b0r, scen: synth, fault_prob: 0.05}
+  tianshu-synth-p10: {arm: tianshu, scen: synth, fault_prob: 0.1}
+  b0-synth-p10: {arm: b0, scen: synth, fault_prob: 0.1}
+  b0r-synth-p10: {arm: b0r, scen: synth, fault_prob: 0.1}
+  tianshu-synth-p20: {arm: tianshu, scen: synth, fault_prob: 0.2}
+  b0-synth-p20: {arm: b0, scen: synth, fault_prob: 0.2}
+  b0r-synth-p20: {arm: b0r, scen: synth, fault_prob: 0.2}
+  tianshu-swe-p0: {arm: tianshu, scen: swe, fault_prob: 0}
+  b0-swe-p0: {arm: b0, scen: swe, fault_prob: 0}
+  b0r-swe-p0: {arm: b0r, scen: swe, fault_prob: 0}
+  tianshu-swe-p5: {arm: tianshu, scen: swe, fault_prob: 0.05}
+  b0-swe-p5: {arm: b0, scen: swe, fault_prob: 0.05}
+  b0r-swe-p5: {arm: b0r, scen: swe, fault_prob: 0.05}
+  tianshu-swe-p10: {arm: tianshu, scen: swe, fault_prob: 0.1}
+  b0-swe-p10: {arm: b0, scen: swe, fault_prob: 0.1}
+  b0r-swe-p10: {arm: b0r, scen: swe, fault_prob: 0.1}
+  tianshu-swe-p20: {arm: tianshu, scen: swe, fault_prob: 0.2}
+  b0-swe-p20: {arm: b0, scen: swe, fault_prob: 0.2}
+  b0r-swe-p20: {arm: b0r, scen: swe, fault_prob: 0.2}
 seeds: [1, 2, 3, 4, 5]

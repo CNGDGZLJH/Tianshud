@@ -24,6 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scenarios/，msg
 
 from msgcount import measure  # noqa: E402
 
+_SWE_AGENTS = str(Path(__file__).resolve().parents[1] / "swe" / "agents")
+if _SWE_AGENTS not in sys.path:
+    sys.path.insert(0, _SWE_AGENTS)
+
+import faults  # noqa: E402  scenarios/swe/agents/faults.py：实验 E4 的故障注入，和天枢版同一个钩子
+
 from .hosttools import ToolError, run_tool  # noqa: E402
 from .llm import LLM  # noqa: E402
 
@@ -60,8 +66,11 @@ class Mail:
 
 
 class Agent:
-    def __init__(self, agent_id: str, role: str, prompt: str, llm: LLM, workdir: str | Path, tools: list[str]):
+    def __init__(
+        self, agent_id: str, role: str, prompt: str, llm: LLM, workdir: str | Path, tools: list[str], task: str = ""
+    ):
         self.id = agent_id
+        self.task = task  # 任务 ID，只给故障注入用
         self.role = role
         self.llm = llm
         self.workdir = workdir
@@ -91,6 +100,7 @@ class Agent:
         results: list[dict] = []
         failed_call, repeats = None, 0  # 上一次失败的 (工具名, 参数)；原样再发不执行（REPEAT_HINT，和天枢版一样）
         for _ in range(max_steps):
+            faults.before_llm(self.role, self.task)  # 实验 E4（没有故障计划时什么都不做）
             reply = self.llm.chat(self.id, self.messages, tools)
             self.add("assistant", reply.history)
             if reply.tool_call is None:
