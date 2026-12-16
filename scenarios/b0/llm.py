@@ -45,15 +45,28 @@ def tool_prompt(tools: list[str]) -> str:
 TOOL_SCHEMAS = json.loads((ROOT / "internal" / "gateway" / "tool_schemas.json").read_text(encoding="utf-8"))
 
 
+def _sorted_keys(v):
+    """和 Go 的 json.Marshal 编 map[string]any 一样，各层对象的键按字母序排。"""
+    if isinstance(v, dict):
+        return {k: _sorted_keys(v[k]) for k in sorted(v)}
+    if isinstance(v, list):
+        return [_sorted_keys(x) for x in v]
+    return v
+
+
 def tool_defs(tools: list[str]) -> list[dict]:
-    """和 internal/gateway/reply.go 的 toolDefs 一致：内置工具按 tool_schemas.json 声明参数，其余是任意对象。"""
+    """和 internal/gateway/reply.go 的 toolDefs 一致：内置工具按 tool_schemas.json 声明参数，其余是任意对象。
+
+    参数的 JSON Schema 在网关里是 map，编码时键按字母序排；这里照排。vLLM 把工具声明原样写进提示词，
+    键的顺序不同 prompt 就差几个 token，temperature 0 下模型会稳定地走向不同的回答（12.16 查 data-002）。
+    """
     return [
         {
             "type": "function",
             "function": {
                 "name": t,
                 "description": "天枢工具 " + t + "，参数见工具说明",
-                "parameters": TOOL_SCHEMAS.get(t, {"type": "object"}),
+                "parameters": _sorted_keys(TOOL_SCHEMAS.get(t, {"type": "object"})),
             },
         }
         for t in tools

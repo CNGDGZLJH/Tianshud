@@ -390,3 +390,11 @@ def test_backend_unreachable_still_gives_a_row(tmp_path):
         b0swe.parse(["--task", "toolz-001", "--base-url", f"http://127.0.0.1:{port}/v1", "--workroot", str(tmp_path)])
     )
     assert row["success"] == 0
+
+
+def test_tool_defs_key_order_matches_go():
+    """网关的参数是 map[string]any，Go 编码时各层键按字母序；B0 发出的 JSON 要逐字一样（E2 token 差）。"""
+    for t in ("bash", "read_file", "grep", "自定义"):
+        p = tool_defs([t])[0]["function"]["parameters"]
+        assert json.dumps(p, ensure_ascii=False) == json.dumps(p, ensure_ascii=False, sort_keys=True)
+    assert list(tool_defs(["bash"])[0]["function"]["parameters"]) == ["properties", "required", "type"]

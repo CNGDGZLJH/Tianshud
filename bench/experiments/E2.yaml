@@ -1,7 +1,9 @@
 # 规划书表 9.1。上下文机制逐项叠加：B0 → 只开共享 → 加稳定前缀 → 加换出压缩 → 加缓存亲和。
 # 端到端实验（第 10 章 10.4 节）：后端是 3090 上的 vLLM（Qwen3-8B-AWQ，关思考模式，temperature 0），
 # 要用 V0 引擎起，usage 里才有每个请求的缓存命中：
-#   ssh annan-3090 "VLLM_USE_V1=0 VLLM_GPU=<空卡> bash -s -- start" < scripts/vllm-3090.sh
+#   ssh annan-3090 "VLLM_USE_V1=0 VLLM_GPU=<空卡> VLLM_EXTRA=--override-generation-config\ {\\\"max_new_tokens\\\":4096} bash -s -- start" < scripts/vllm-3090.sh
+# max_new_tokens：两边的请求都不带 max_tokens，由服务端统一给 4096 的上限（防输出失控，12-15 定）。
+# 正式跑时 tianshud 带 TIANSHU_M1_TRACE=1（arm.py 把环境变量传给它），Agent 崩溃时报错留在 arm 日志目录的 tianshud.log。
 # 开发机上 ssh -L 0.0.0.0:18000:127.0.0.1:18000 annan-3090 转发，oe 虚拟机里经 10.0.2.2:18000 访问。
 # 几档的后端并发上限都是 --inflight（arm.py 默认 2，B0 同样用它）。
 # 种子只是重复次数：temperature 0 下 vLLM 并发批处理仍有数值不确定性（docs/notes/2026-12-11-E2-token差.md），

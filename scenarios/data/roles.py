@@ -41,7 +41,9 @@ ROLE_PROMPTS = {
 
 ROLE_TOOLS = {
     "coordinator": [],
-    "analyst": ["read_file", "bash"],
+    # ctx_read：换出打开时，read_file 读整份 CSV（约 15 KB）会被换成存根，存根让模型用 ctx_read 按行读；
+    # 工具表里没有它，模型看不到数据，就把代码当正文回答（12.16 查 E2 data-002）。和场景一的 Coder 一样，两边都声明
+    "analyst": ["read_file", "bash", "ctx_read"],
     "reporter": [],
 }
 
