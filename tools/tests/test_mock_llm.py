@@ -160,6 +160,14 @@ def test_stats_count_requests_and_injected(server):
     assert get_stats(server) == {"requests": 4, "injected_503": 3, "error_rate": 1.0}
 
 
+def test_get_other_path_is_404_not_disconnect(server):
+    """GET 别的路径回 404（中文说明在正文里），不能因为状态行编码失败而断连：驱动靠它探活。"""
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(server + "/models", timeout=5)
+    assert e.value.code == 404
+    assert "GET 只支持 /stats" in e.value.read().decode("utf-8")
+
+
 def test_seed_makes_injection_reproducible():
     """同一个种子、同样的请求序列，注入 503 的位置一样。"""
     seen = []
