@@ -43,6 +43,17 @@ func (d *Directory) CheckTool(agent, role, tool string, args map[string]any) Dec
 	return d.roles[role].CheckTool(agent, role, tool, args)
 }
 
+// AuditDenyOnly 报告角色的能力表是否写了 audit: deny_only：这样的角色，跑完的工具调用
+// （结论 ok、nonzero）只进事件流、不落审计日志；拒绝和出错照样落盘（8.5 节）。
+// 没有能力表或角色未知时按 full 处理。
+func (d *Directory) AuditDenyOnly(role string) bool {
+	if d == nil {
+		return false
+	}
+	c := d.roles[role]
+	return c != nil && c.Audit == "deny_only"
+}
+
 // Roles 按字母序返回已加载的角色，供启动日志和 tsctl policy check 显示。
 func (d *Directory) Roles() []string {
 	roles := make([]string, 0, len(d.roles))

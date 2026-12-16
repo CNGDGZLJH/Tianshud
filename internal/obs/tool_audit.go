@@ -89,6 +89,16 @@ func (a *ToolAudit) Record(agent, role, tool, outcome, reason string) error {
 	return a.hub.publish(e, a.persist)
 }
 
+// Notify 和 Record 一样编号并广播给订阅者，但不写审计日志。用于能力表写了 audit: deny_only 的角色
+// 跑完的调用：观测面板和任务树照常看得到，审计日志里只留拒绝和出错。审计日志的序号因此可能不连续，
+// 哈希链只串落盘的行，不受影响。
+func (a *ToolAudit) Notify(agent, role, tool, outcome, reason string) error {
+	e := Event{Agent: agent, Kind: "tool.call", Data: map[string]any{
+		"role": role, "tool": tool, "outcome": outcome, "reason": reason,
+	}}
+	return a.hub.publish(e, nil)
+}
+
 // RecordEvent 把运行时以外来源的拦截（目前是 eBPF LSM 的拒绝，规划书 8.3、8.5 节）写进同一份审计日志，
 // 再广播给订阅者；和 Record 共用序号、写入方式和哈希链。调用方给的 Kind、Agent、Data 原样记下。
 func (a *ToolAudit) RecordEvent(e Event) error {

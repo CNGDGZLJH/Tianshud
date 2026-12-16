@@ -164,7 +164,11 @@ func (t *ToolService) replyError(w http.ResponseWriter, agent, role, tool string
 }
 
 func (t *ToolService) record(w http.ResponseWriter, agent, role, tool, outcome, reason string) bool {
-	if err := t.Audit.Record(agent, role, tool, outcome, reason); err != nil {
+	write := t.Audit.Record
+	if (outcome == "ok" || outcome == "nonzero") && t.Executor != nil && t.Executor.Policies.AuditDenyOnly(role) {
+		write = t.Audit.Notify // audit: deny_only：跑完的调用不落盘，拒绝和出错照记
+	}
+	if err := write(agent, role, tool, outcome, reason); err != nil {
 		slog.Error("工具调用审计失败", "err", err)
 		writeErr(w, http.StatusInternalServerError, "工具调用审计失败")
 		return false
