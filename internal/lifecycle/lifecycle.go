@@ -49,6 +49,10 @@ type Manager struct {
 
 	// OnFailed 是 supervisor 钩子（非零退出时异步调用）。
 	OnFailed func(id, reason string)
+	// OnRestart 在 Restart 起新一代进程之前同步调用（不持锁）。tianshud 用它
+	// 让通信总线把这个 Agent 取走但没处理完的消息放回信箱（bus.MemBus.Requeue），
+	// 新进程第一次收信先拿到它，不再丢掉在途消息（12-16）。
+	OnRestart func(id string)
 }
 
 func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
@@ -493,6 +497,9 @@ func (m *Manager) Restart(id string) error {
 	base, err := m.cg.OOMKills(id)
 	if err != nil {
 		return err
+	}
+	if m.OnRestart != nil {
+		m.OnRestart(id)
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("restart: start: %w", err)
