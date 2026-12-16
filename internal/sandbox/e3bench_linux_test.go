@@ -41,12 +41,20 @@ func TestE3L3Bench(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fh.Close()
+	defer func() {
+		if err := fh.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if st, _ := fh.Stat(); st.Size() == 0 {
-		fmt.Fprintln(fh, "exp,config,seed,metric,i,value")
+		if _, err := fmt.Fprintln(fh, "exp,config,seed,metric,i,value"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	row := func(config, metric string, i int, v float64) {
-		fmt.Fprintf(fh, "E3,%s,%s,%s,%d,%.4f\n", config, seed, metric, i, v)
+		if _, err := fmt.Fprintf(fh, "E3,%s,%s,%s,%d,%.4f\n", config, seed, metric, i, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	measure := func(config string, boot func() (*sandbox.VM, error)) {
 		var ready []float64
