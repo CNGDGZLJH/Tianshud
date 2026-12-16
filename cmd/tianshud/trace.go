@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -39,6 +40,8 @@ func openTrace(dataDir, cgRoot string, st *store.Store, hub *obs.Hub, exec *poli
 		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			slog.Warn("建工具调用的 cgroup 目录，工具进程不按调用认领", "err", err)
 			useCgroup = false
+		} else {
+			sweepCallCgroups(dir)
 		}
 	}
 	exec.Trace = func(agent, role, tool string) (string, func(sandbox.Result, error)) {
@@ -47,12 +50,13 @@ func openTrace(dataDir, cgRoot string, st *store.Store, hub *obs.Hub, exec *poli
 		if useCgroup {
 			rel := filepath.Join(callCgroups, call)
 			path := filepath.Join(cgRoot, rel)
-			if err := os.Mkdir(path, 0o755); err == nil {
-				if err := bridge.Watch(path, agent, call); err == nil {
-					cg = rel
-				} else {
-					_ = os.Remove(path)
-				}
+			if err := mkCallCgroup(path); err != nil {
+				slog.Warn("建工具调用的 cgroup 失败，这次调用不受 eBPF 第三层管", "call", call, "err", err)
+			} else if err := bridge.Watch(path, agent, call); err == nil {
+				cg = rel
+			} else {
+				slog.Warn("把工具调用的 cgroup 加进受管表失败", "call", call, "err", err)
+				_ = os.Remove(path)
 			}
 		}
 		return cg, func(res sandbox.Result, err error) {
@@ -75,5 +79,37 @@ func openTrace(dataDir, cgRoot string, st *store.Store, hub *obs.Hub, exec *poli
 		if n := tr.Dropped.Load(); n > 0 {
 			slog.Warn("任务树丢了事件（订阅通道满）", "n", n)
 		}
+	}
+}
+
+// mkCallCgroup 建一次工具调用的 cgroup。调用号每次启动都从 tool-1 编起，上一个 tianshud 来不及删的
+// 空目录会和它同名：以前 Mkdir 报 EEXIST 后静默跳过，这次调用的进程就不在受管的 cgroup 里，
+// eBPF 第三层对它不起作用（12.16 补审时 trace 演示读到了 fs.never 里的文件）。现在同名的空目录
+// 先删掉再建；里面还有进程（删不掉）就报错，由调用方打警告。
+func mkCallCgroup(path string) error {
+	err := os.Mkdir(path, 0o755)
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if rerr := os.Remove(path); rerr != nil {
+		return fmt.Errorf("同名的旧 cgroup 删不掉（可能还有进程）: %w", rerr)
+	}
+	return os.Mkdir(path, 0o755)
+}
+
+// sweepCallCgroups 在启动时删掉 calls/ 下上次留下的空 cgroup（有进程的删不掉，留着）。
+func sweepCallCgroups(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	n := 0
+	for _, e := range ents {
+		if e.IsDir() && os.Remove(filepath.Join(dir, e.Name())) == nil {
+			n++
+		}
+	}
+	if n > 0 {
+		slog.Info("清掉上次留下的工具调用 cgroup", "n", n)
 	}
 }
