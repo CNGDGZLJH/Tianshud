@@ -51,7 +51,7 @@ func (r *PoolRunner) run(ctx context.Context, s Spec, snapshot bool) (Result, er
 	lock := m.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
-	vm, err := r.vm(ctx, s.Agent)
+	vm, err := r.vm(ctx, s)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sandbox: L3 执行（%s）: %v\n", s.Agent, err)
 		return Result{}, err
@@ -113,7 +113,10 @@ func (r *PoolRunner) VM(agent string) *VM {
 	return r.vms[agent]
 }
 
-func (r *PoolRunner) vm(ctx context.Context, agent string) (*VM, error) {
+// vm 返回 Agent 独占的 VM，第一次调用时分配并拷工作目录；s 的 Hide、HidePaths（能力表 fs.never）
+// 指的文件不拷进去，和 L1 在文件视图里盖住的是同一批。
+func (r *PoolRunner) vm(ctx context.Context, s Spec) (*VM, error) {
+	agent := s.Agent
 	if agent == "" || r.Pool == nil {
 		return nil, errors.New("sandbox: L3 执行需要 Agent 和快照池")
 	}
@@ -135,7 +138,9 @@ func (r *PoolRunner) vm(ctx context.Context, agent string) (*VM, error) {
 	if r.Workdir != nil {
 		dir, err := r.Workdir(agent)
 		if err == nil && dir != "" {
-			err = copyRepo(ctx, vm, dir)
+			err = copyRepo(dir, hiddenEntries(dir, s.Hide, s.HidePaths), func(p string, data []byte, mode uint32) error {
+				return GuestPut(ctx, vm.VSock, p, data, mode)
+			})
 		}
 		if err != nil {
 			_ = r.Pool.Release(vm)
@@ -152,14 +157,23 @@ func (r *PoolRunner) vm(ctx context.Context, agent string) (*VM, error) {
 	return vm, nil
 }
 
-// copyRepo 把宿主工作目录里的普通文件拷到 VM 的 /work/repo 下（不跟符号链接，跳过隐藏项）。
-func copyRepo(ctx context.Context, vm *VM, dir string) error {
+// copyRepo 把宿主工作目录里的普通文件经 put 拷到 VM 的 /work/repo 下（不跟符号链接，跳过隐藏项）。
+// hide 是 hiddenEntries 算出的相对路径（"." 表示整个工作目录）：fs.never 里不以点开头的名字、
+// 落在工作目录里的绝对路径，以前也会被拷进 VM，L3 里能读到，eBPF 又看不进 guest（12.16 补审）。
+func copyRepo(dir string, hide []string, put func(path string, data []byte, mode uint32) error) error {
+	if slices.Contains(hide, ".") {
+		return nil
+	}
 	total := 0
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p != dir && strings.HasPrefix(d.Name(), ".") {
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if p != dir && (strings.HasPrefix(d.Name(), ".") || slices.Contains(hide, rel)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -172,10 +186,6 @@ func copyRepo(ctx context.Context, vm *VM, dir string) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil {
-			return err
-		}
 		total += int(info.Size())
 		if total > maxRepoBytes {
 			return fmt.Errorf("工作目录超过 %d MiB", maxRepoBytes>>20)
@@ -184,7 +194,7 @@ func copyRepo(ctx context.Context, vm *VM, dir string) error {
 		if err != nil {
 			return err
 		}
-		return GuestPut(ctx, vm.VSock, path.Join("/work/repo", filepath.ToSlash(rel)), data, uint32(info.Mode().Perm()))
+		return put(path.Join("/work/repo", filepath.ToSlash(rel)), data, uint32(info.Mode().Perm()))
 	})
 }
 
