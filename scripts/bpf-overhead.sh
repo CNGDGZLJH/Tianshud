@@ -8,12 +8,16 @@
 # 受管时 ring buffer 由 tsbpf watch 持续读走，和正式运行一样。
 #
 # 用法（openEuler，root，仓库根目录，先 make build）：sudo scripts/bpf-overhead.sh > overhead.csv
+# 给了 RAW=文件 时，把每一次重复的结果追加写进那个 CSV（round,mode,workload,i,us_per_op），
+# 轮次编号取 ROUND（默认 0），E7 正式报告按它算中位数和 P95。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "$(id -u)" = 0 ] || { echo "要用 root 运行" >&2; exit 2; }
 N_EXEC=${N_EXEC:-2000}
 N_OPEN=${N_OPEN:-50000}
 REPS=${REPS:-5}
+RAW=${RAW:-}
+ROUND=${ROUND:-0}
 PIN=/sys/fs/bpf/tianshu-overhead
 CG=/sys/fs/cgroup/tianshu-overhead-$$
 TMP=$(mktemp -d)
@@ -32,15 +36,26 @@ in_cg() { sh -c "echo \$\$ > $CG/cgroup.procs; exec $1"; }
 t_exec() { in_cg "python3 -c 'import subprocess,time; t=time.perf_counter(); [subprocess.run([\"/bin/true\"]) for _ in range($N_EXEC)]; print((time.perf_counter()-t)*1000)'"; }
 t_open() { in_cg "python3 -c 'import time; t=time.perf_counter(); [open(\"$TMP/f\",\"w\").close() for _ in range($N_OPEN)]; print((time.perf_counter()-t)*1000)'"; }
 median() { sort -n | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}'; }
+# 原样传过每次的耗时（毫秒）；给了 RAW 时顺手把每一次换算成每次操作的微秒数记下来
+raw() {
+    local mode=$1 wl=$2 n=$3 i=0 t
+    while read -r t; do
+        [ -n "$RAW" ] && awk -v r="$ROUND" -v m="$mode" -v w="$wl" -v i="$i" -v t="$t" -v n="$n" \
+            'BEGIN{printf "%s,%s,%s,%d,%.4f\n", r, m, w, i, t*1000/n}' >> "$RAW"
+        i=$((i + 1))
+        echo "$t"
+    done
+}
 
 measure() {
     local mode=$1 e o
-    e=$(for _ in $(seq "$REPS"); do t_exec; done | median)
-    o=$(for _ in $(seq "$REPS"); do t_open; done | median)
+    e=$(for _ in $(seq "$REPS"); do t_exec; done | raw "$mode" exec "$N_EXEC" | median)
+    o=$(for _ in $(seq "$REPS"); do t_open; done | raw "$mode" open_write "$N_OPEN" | median)
     echo "$mode,exec,$N_EXEC,$e,$(awk -v t="$e" -v n="$N_EXEC" 'BEGIN{printf "%.2f", t*1000/n}')"
     echo "$mode,open_write,$N_OPEN,$o,$(awk -v t="$o" -v n="$N_OPEN" 'BEGIN{printf "%.3f", t*1000/n}')"
 }
 
+if [ -n "$RAW" ] && [ ! -s "$RAW" ]; then echo "round,mode,workload,i,us_per_op" > "$RAW"; fi
 echo "mode,workload,n,total_ms,us_per_op"
 measure off
 bin/tsbpf -pin "$PIN" load > /dev/null
