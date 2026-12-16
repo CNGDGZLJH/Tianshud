@@ -136,7 +136,10 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 		if s.Policy != "tester" || len(s.Cmd) != 2 {
 			return Result{}, ErrInputNotAssigned
 		}
-		argv = []string{"python3", "-B", "-s", "-"}
+		// 和 analyst 的 analyze 一样再用 prlimit 限地址空间、CPU 时间、写出文件和打开文件数（12.16 补审：
+		// 以前 tester 的脚本只有 10 秒超时，没加 eBPF 时也不在任何带上限的 cgroup 里）
+		argv = []string{"prlimit", "--as=" + analystMemMax, "--cpu=10", "--fsize=" + analystFileMax, "--nofile=256", "--",
+			"python3", "-B", "-s", "-"}
 		stdin = s.Cmd[1]
 	default:
 		return Result{}, ErrInputNotAssigned
@@ -150,11 +153,18 @@ func (r *WorkspaceRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	if s.Cmd[0] == "diff" {
 		args = append(args, "--ro-bind", filepath.Join(d, ".git"), "/work/repo/.git")
 	}
-	args = append(args, "--setenv", "PATH", "/usr/bin", "--remount-ro", "/", "--")
+	// seccomp 名单和通用 bash 同一份（表 5.2），fd 3 见下面的 ExtraFiles（12.16 补审：白名单命令以前没加）
+	args = append(args, "--setenv", "PATH", "/usr/bin", "--remount-ro", "/", "--seccomp", "3", "--")
 	args = append(args, argv...)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	filter, err := seccompFile()
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = filter.Close() }()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	cmd.ExtraFiles = []*os.File{filter}
 	if s.Cgroup != "" && r.CgroupRoot != "" {
 		cg, err := openCgroupDir(r.CgroupRoot, s.Cgroup)
 		if err != nil {

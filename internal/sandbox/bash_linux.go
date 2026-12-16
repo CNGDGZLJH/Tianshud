@@ -48,8 +48,11 @@ type BashRunner struct {
 	Record       func(BashRecord)             // 每次执行的记录（审计、实验用），可以为空
 	Next         Runner                       // 其他命令交给它
 
-	seq   atomic.Uint64
-	locks sync.Map // Agent → *sync.Mutex：同一个 Agent 的调用串行，避免快照和执行交错
+	seq    atomic.Uint64
+	locks  sync.Map // Agent → *sync.Mutex：同一个 Agent 的调用串行，避免快照和执行交错
+	wlocks sync.Map // 工作目录 → *sync.RWMutex：同一任务的几个 Agent 共用工作目录（Coder 和 Tester），
+	// 打检查点、判定、回滚期间不能有别的 Agent 在里面执行，否则快照不一致，回滚时把目录换走，
+	// 别人正在写的那份随旧目录一起删掉（12.16 补审）。普通执行之间照旧并行。
 }
 
 // BashRecord 是一次通用 bash 执行的记录。命令原文不记，只记长度，和工具审计的口径一致。
@@ -84,10 +87,12 @@ func (*BashRunner) DirCheckpoint() {}
 
 func (r *BashRunner) Run(ctx context.Context, s Spec) (Result, error) {
 	if !isBash(s) {
+		defer r.shareWorkdir(s.Agent)()
 		return r.next(ctx, s)
 	}
 	unlock := r.lock(s.Agent)
 	defer unlock()
+	defer r.shareWorkdir(s.Agent)()
 	return r.run(ctx, s, "")
 }
 
@@ -103,10 +108,14 @@ func (r *BashRunner) RunWithSnapshot(ctx context.Context, s Spec) (Result, error
 	if err != nil {
 		return Result{}, err
 	}
+	wl := r.workdirLock(work)
+	wl.Lock()
+	defer wl.Unlock()
 	snap, err := r.checkpoint(s.Agent, work)
 	if err != nil {
 		return Result{}, err
 	}
+	hide := hiddenEntries(work, s.Hide, s.HidePaths) // 和 exec 里盖住的是同一批
 	var res Result
 	if isBash(s) {
 		res, err = r.run(ctx, s, snap)
@@ -114,7 +123,7 @@ func (r *BashRunner) RunWithSnapshot(ctx context.Context, s Spec) (Result, error
 		res, err = r.next(ctx, s)
 	}
 	res.SnapshotDir = snap
-	if lost, total, bad := destructive(snap, work, s.Hide); bad {
+	if lost, total, bad := destructive(snap, work, hide); bad {
 		if rbErr := r.restore(work, snap); rbErr != nil {
 			return res, errors.Join(err, fmt.Errorf("sandbox: 回滚到执行前快照: %w", rbErr))
 		}
@@ -136,6 +145,9 @@ func (r *BashRunner) Rollback(agent, snapshot string) error {
 	if !r.ownsSnapshot(agent, snapshot) {
 		return fmt.Errorf("sandbox: 快照 %s 不属于 %s", snapshot, agent)
 	}
+	wl := r.workdirLock(work)
+	wl.Lock()
+	defer wl.Unlock()
 	return r.restore(work, snapshot)
 }
 
@@ -153,6 +165,22 @@ func (r *BashRunner) lock(agent string) func() {
 	mu := m.(*sync.Mutex)
 	mu.Lock()
 	return mu.Unlock
+}
+
+func (r *BashRunner) workdirLock(work string) *sync.RWMutex {
+	m, _ := r.wlocks.LoadOrStore(work, &sync.RWMutex{})
+	return m.(*sync.RWMutex)
+}
+
+// shareWorkdir 在 Agent 的工作目录上取共享锁（查不到工作目录时不取，交给执行时报错），返回解锁函数。
+func (r *BashRunner) shareWorkdir(agent string) func() {
+	work, err := r.workdir(agent)
+	if err != nil {
+		return func() {}
+	}
+	wl := r.workdirLock(work)
+	wl.RLock()
+	return wl.RUnlock
 }
 
 func (r *BashRunner) emit(rec BashRecord) {

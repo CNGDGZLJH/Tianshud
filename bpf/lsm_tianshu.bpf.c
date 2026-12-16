@@ -5,6 +5,8 @@
  *   lsm/file_open       打开 deny_inode 表里的文件（按设备号加 inode 号认，改名、硬链接也躲不过）→ -EPERM
  *   lsm/socket_connect  IPv4 目的地址不在 allow_v4 表里 → -EPERM；IPv6 一律 -EPERM；
  *                       Unix socket 等其他地址族放行（Agent 要经 Unix socket 找 tianshud）
+ *   lsm/socket_sendmsg  同一条地址规则，管不经 connect、在 sendto/sendmsg 里直接带目的地址的发送
+ *                       （没连接的 UDP、TCP Fast Open）；没带地址的照旧放行，它们在 connect 时已经查过
  * 每次拒绝往 lsm_events 写一条记录，由用户态翻译成审计日志。负责人：王浩（安南代为实现）。
  */
 #include "build/vmlinux.h"
@@ -114,6 +116,38 @@ int tianshu_socket_connect(unsigned long long *ctx)
 		return 0;
 	struct sockaddr_in sin = {};
 	bpf_probe_read_kernel(&sin, sizeof(sin), sa);
+	if (sin.sin_family == AF_INET6) {
+		report(cg, LSM_CONNECT, 0, 0, AF_INET6, 0, sin.sin_port);
+		return -EPERM;
+	}
+	if (sin.sin_family != AF_INET)
+		return 0;
+	__u32 addr = sin.sin_addr.s_addr;
+	if (bpf_map_lookup_elem(&allow_v4, &addr))
+		return 0;
+	report(cg, LSM_CONNECT, 0, 0, AF_INET, addr, sin.sin_port);
+	return -EPERM;
+}
+
+/* int socket_sendmsg(struct socket *sock, struct msghdr *msg, int size)：ctx[3] 是前面的返回值。
+ * 12.16 补审发现：只挂 socket_connect 时，UDP 不 connect、直接 sendto 就能把数据发到任意地址，
+ * 第三层单独生效时（第二层没有网络命名空间）挡不住。msg_name 已由系统调用复制到内核里。 */
+SEC("lsm/socket_sendmsg")
+int tianshu_socket_sendmsg(unsigned long long *ctx)
+{
+	struct msghdr *msg = (struct msghdr *)ctx[1];
+	int ret = (int)ctx[3];
+	if (ret)
+		return ret;
+	__u64 cg = bpf_get_current_cgroup_id();
+	if (!bpf_map_lookup_elem(&managed, &cg))
+		return 0;
+	void *name = 0;
+	bpf_probe_read_kernel(&name, sizeof(name), &msg->msg_name);
+	if (!name)
+		return 0;
+	struct sockaddr_in sin = {};
+	bpf_probe_read_kernel(&sin, sizeof(sin), name);
 	if (sin.sin_family == AF_INET6) {
 		report(cg, LSM_CONNECT, 0, 0, AF_INET6, 0, sin.sin_port);
 		return -EPERM;

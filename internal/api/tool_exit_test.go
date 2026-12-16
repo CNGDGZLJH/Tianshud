@@ -28,6 +28,8 @@ func (fakeRunner) Run(_ context.Context, s sandbox.Spec) (sandbox.Result, error)
 		return sandbox.Result{ExitCode: 3, Stdout: []byte("1 failed\n"), Stderr: []byte("AssertionError\n")}, nil
 	case "broken":
 		return sandbox.Result{}, errors.New("沙箱起不来")
+	case "warn": // L3 的 guest 把两路分开交回
+		return sandbox.Result{Stdout: []byte("1 passed\n"), Stderr: []byte("DeprecationWarning\n")}, nil
 	}
 	return sandbox.Result{Stdout: []byte("1 passed\n")}, nil
 }
@@ -61,6 +63,7 @@ func TestToolExitCode(t *testing.T) {
 		{"ok", "ok", "1 passed\n", 200, 0},
 		{"fail", "nonzero", "1 failed\nAssertionError\n", 200, 3},
 		{"broken", "error", "", 500, 0},
+		{"warn", "ok", "1 passed\nDeprecationWarning\n", 200, 0},
 	} {
 		t.Run(tc.cmd, func(t *testing.T) {
 			audit.Reset()

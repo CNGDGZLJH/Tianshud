@@ -120,11 +120,33 @@ func TestLSMAndObsOnKernel(t *testing.T) {
 	if out, err := inCg("python3", "-c", py); err == nil || !strings.Contains(out, "PermissionError") {
 		t.Fatalf("没放行时应当拒绝连接：%v %s", err, out)
 	}
+	// 不 connect、直接 sendto 的 UDP 也要拦（12.16 补审：以前只挂了 socket_connect）
+	uconn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = uconn.Close() }()
+	uport := uconn.LocalAddr().(*net.UDPAddr).Port
+	udp := fmt.Sprintf("import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'FAKE-KEY', ('127.0.0.1', %d)); print('sent')", uport)
+	if out, err := inCg("python3", "-c", udp); err == nil || !strings.Contains(out, "PermissionError") {
+		t.Fatalf("没放行时 UDP sendto 应当被拒：%v %s", err, out)
+	}
+	_ = uconn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if n, _, err := uconn.ReadFrom(make([]byte, 64)); err == nil {
+		t.Fatalf("被拒的 UDP 不应送达，收到 %d 字节", n)
+	}
+	unix := "import socket; s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.sendto(b'x', '/nonexistent-tianshu')"
+	if out, _ := inCg("python3", "-c", unix); strings.Contains(out, "PermissionError") {
+		t.Fatalf("Unix 地址的 sendto 不归第三层管：%s", out)
+	}
 	if err := AllowV4(allow, net.IPv4(127, 0, 0, 1)); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := inCg("python3", "-c", py); err != nil || !strings.Contains(out, "connected") {
 		t.Fatalf("放行后应当能连：%v %s", err, out)
+	}
+	if out, err := inCg("python3", "-c", udp); err != nil || !strings.Contains(out, "sent") {
+		t.Fatalf("放行后 UDP sendto 应当能发：%v %s", err, out)
 	}
 
 	// 3. 观测：exec、写打开、退出码
@@ -136,7 +158,7 @@ func TestLSMAndObsOnKernel(t *testing.T) {
 	var lsmEvents []LSMEvent
 	var obsEvents []ObsEvent
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && (len(lsmEvents) < 2 || len(obsEvents) < 3) {
+	for time.Now().Before(deadline) && (len(lsmEvents) < 3 || len(obsEvents) < 3) {
 		if _, err := lsmRB.Wait(100 * time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
@@ -151,12 +173,13 @@ func TestLSMAndObsOnKernel(t *testing.T) {
 			}
 		})
 	}
-	var sawFile, sawConn bool
+	var sawFile, sawConn, sawUDP bool
 	for _, e := range lsmEvents {
 		sawFile = sawFile || (e.Kind == LSMFile && e.Comm == "cat")
 		sawConn = sawConn || (e.Kind == LSMConnect && e.Addr == "127.0.0.1" && int(e.Port) == port)
+		sawUDP = sawUDP || (e.Kind == LSMConnect && e.Addr == "127.0.0.1" && int(e.Port) == uport)
 	}
-	if !sawFile || !sawConn {
+	if !sawFile || !sawConn || !sawUDP {
 		t.Fatalf("LSM 事件不全：%+v", lsmEvents)
 	}
 	var sawExec, sawWrite, sawExit bool

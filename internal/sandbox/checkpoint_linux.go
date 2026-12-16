@@ -94,24 +94,29 @@ func (r *BashRunner) restore(work, snap string) error {
 
 // destructive 判断这次执行是不是“破坏性操作”（5.4 节表里那一行）：
 // 执行前至少 4 个文件，执行后少了一半以上（包括整个目录被删空）。
-// skip 是工作目录顶层不计入的名字（沙箱里被盖住的 .git 等），命令碰不到它们。
-func destructive(snap, work string, skip []string) (lost, total int, bad bool) {
-	before := countFiles(snap, skip)
+// hide 是沙箱里盖住的相对路径（hiddenEntries 在执行前算出，任意深度；"." 表示整个工作目录），
+// 命令碰不到它们，前后都不计入。只跳过顶层的名字时，子目录里盖住的 .git、fs.never 的目录
+// 文件一多，删光其余文件也到不了一半，回滚就不触发（12.16 补审发现）。
+func destructive(snap, work string, hide []string) (lost, total int, bad bool) {
+	before := countFiles(snap, hide)
 	if before < 4 {
 		return 0, before, false
 	}
-	after := countFiles(work, skip)
+	after := countFiles(work, hide)
 	lost = max(before-after, 0)
 	return lost, before, lost*2 > before
 }
 
-func countFiles(dir string, skip []string) int {
+func countFiles(dir string, hide []string) int {
+	if slices.Contains(hide, ".") {
+		return 0
+	}
 	n := 0
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if filepath.Dir(p) == dir && slices.Contains(skip, d.Name()) {
+		if rel, rerr := filepath.Rel(dir, p); rerr == nil && rel != "." && slices.Contains(hide, rel) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

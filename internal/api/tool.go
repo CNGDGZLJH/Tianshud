@@ -118,8 +118,10 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 			t.replyResult(w, id, req.Name, string(res.Stdout)+string(res.Stderr), res.ExitCode)
 		}
 	default:
+		// 标准错误和非零退出时一样接在后面：L1 的执行器已经把两路合在 Stdout 里，L3 的 guest 分开交回，
+		// 以前成功时只取 Stdout，L3 里命令的警告、git 的提示都丢了（12.16 补审）。
 		if t.record(w, id, a.Role, req.Name, "ok", "") {
-			t.replyResult(w, id, req.Name, string(res.Stdout), 0)
+			t.replyResult(w, id, req.Name, string(res.Stdout)+string(res.Stderr), 0)
 		}
 	}
 }

@@ -110,7 +110,12 @@ for r in kids.get(None, []):
 ok = []
 q = lambda sql: db.execute(sql).fetchone()[0]
 ok.append(("任务 → Agent → 步骤 1、2", q("SELECT COUNT(*) FROM spans s JOIN spans a ON s.parent = a.id JOIN spans t ON a.parent = t.id WHERE s.kind='step' AND a.kind='agent' AND t.kind='task' AND t.name='t-trace'") >= 2))
-ok.append(("工具调用下的 python3 被 LSM 拒绝", q("SELECT COUNT(*) FROM events e JOIN spans p ON e.span = p.id JOIN spans t ON p.parent = t.id WHERE e.kind='kernel.lsm.file_denied' AND p.kind='proc' AND t.kind='tool'") >= 1))
+# python3 可能隔着几层进程挂在工具调用下（12.16 起 tester 的 Python 前面有一层 prlimit），按祖先找
+ok.append(("工具调用下的 python3 被 LSM 拒绝", q("WITH RECURSIVE up(id, parent, kind) AS ("
+    "SELECT p.id, p.parent, p.kind FROM events e JOIN spans p ON e.span = p.id "
+    "WHERE e.kind='kernel.lsm.file_denied' AND p.kind='proc' AND p.name LIKE '%python3' "
+    "UNION ALL SELECT s.id, s.parent, s.kind FROM spans s JOIN up ON s.id = up.parent) "
+    "SELECT COUNT(*) FROM up WHERE kind='tool'") >= 1))
 ok.append(("步骤下 Agent 自己的 cat 被 LSM 拒绝", q("SELECT COUNT(*) FROM events e JOIN spans p ON e.span = p.id JOIN spans s ON p.parent = s.id WHERE e.kind='kernel.lsm.file_denied' AND p.kind='proc' AND p.name LIKE '%cat' AND s.kind='step'") >= 1))
 audit = [json.loads(l) for l in open(sys.argv[2], encoding="utf-8")]
 ok.append(("两次拒绝都进了审计日志", sum(e["kind"] == "kernel.lsm.file_denied" for e in audit) >= 2))

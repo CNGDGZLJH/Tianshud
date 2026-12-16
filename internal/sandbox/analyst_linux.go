@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -103,16 +104,22 @@ func runAnalyst(ctx context.Context, dir string, s Spec) (Result, error) {
 		"--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
 		"--dir", "/work", "--ro-bind", dir, "/work/repo", "--chdir", "/work/repo",
 		"--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
-		"--remount-ro", "/", "--"}
+		"--remount-ro", "/", "--seccomp", "3", "--"} // seccomp 和通用 bash 同一份（表 5.2，12.16 补审补上）
 	args = append(args, argv...)
 	ctx, cancel := context.WithTimeout(ctx, analystTimeout)
 	defer cancel()
+	filter, err := seccompFile()
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = filter.Close() }()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	cmd.ExtraFiles = []*os.File{filter}
 	cmd.Stdin = strings.NewReader(stdin)
 	out := &cappedBuffer{max: analystMaxOut}
 	cmd.Stdout, cmd.Stderr = out, out
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	res := Result{Stdout: out.buf.Bytes(), Duration: time.Since(start)}
 	if out.truncated {
 		res.Stdout = append(res.Stdout, []byte("\n[输出超过 1 MiB，已截断]\n")...)
