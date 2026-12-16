@@ -1,6 +1,6 @@
 # 第 9 章 实现
 
-> 初稿由安南代写（12.10），依据仓库代码和验收记录，待刘金河、王浩审改各自负责的小节。对应评分：实现深度、工程质量。
+> 执笔：安南（12.10 依据仓库代码和验收记录代写，12.16 全面接管后定稿）。对应评分：实现深度、工程质量。
 > 本章的代码规模按 main `ea91ac8` 统计；验收数字引自 `docs/notes/` 里的记录，出处写在每个数字旁边。
 
 前面几章讲“为什么这样设计”，这一章讲“实际写成了什么样”：代码有多少、哪几处最难写、怎么在 openEuler 上跑起来、怎么保证改动不把东西弄坏、以后从哪里扩展，以及我们踩过的坑。
@@ -39,33 +39,7 @@
 
 ### 9.1.3 按模块
 
-表 9.2 代码规模（按模块，只算程序代码，单位：行）
-
-| 模块 | 代码 | 测试 | 对应章节 |
-|---|---|---|---|
-| `internal/sandbox` | 2,349 | 1,411 | 第 5 章：L1 bwrap、seccomp、L3 Firecracker、快照池、检查点 |
-| `internal/obs` | 1,191 | 550 | 第 8 章：事件、任务树、审计哈希链、eBPF 桥 |
-| `internal/api` | 1,177 | 1,170 | 表 2.1 的 HTTP 接口（Unix 套接字） |
-| `internal/ctxmgr` | 1,099 | 629 | 第 6 章：段、视图、换出、压缩、回收 |
-| `internal/gateway` | 974 | 826 | 第 6 章：模型网关、缓存亲和、KV 准入、重试熔断 |
-| `cmd/tianshud` | 945 | 1,358 | 守护进程主程序；真机集成测试 `TestCloseout*` 在这里 |
-| `internal/sched` | 818 | 567 | 第 4 章：两级调度、准入、PSI、执行器 |
-| `internal/lifecycle` | 790 | 547 | 第 3 章：生命周期、监督树、崩溃恢复 |
-| `cmd/tsctl`、`cmd/tsbpf` | 922 | 190 | 命令行、eBPF 加载工具 |
-| `guest/`（tsagent、协议） | 638 | 295 | microVM 里的 PID 1 和宿主之间的 vsock 协议 |
-| `internal/policy` | 523 | 816 | 第 8 章：能力表、工具执行器 |
-| `internal/store` | 317 | 241 | SQLite 持久化（ACB、迁移、检查点） |
-| `internal/bus` | 251 | 251 | 第 7 章：信箱、发布订阅、共享段 |
-| `internal/cgroup`、`acb`、`config`、`version` | 405 | 208 | cgroup v2 封装、ACB 定义、配置 |
-| `bpf/` | 486 | — | 四个 eBPF 程序和 scx 加载器 |
-| `bench/` | 2,947 | 298 | 第 10 章的实验驱动、汇总、出图 |
-| `scenarios/` | 2,575 | 1,083 | 场景一、二、三和 B0 对照 |
-| `tools/` | 1,383 | 544 | 模拟模型服务、观测面板、攻防演示 |
-| `scripts/` | 1,081 | — | 验收和环境脚本 |
-| `adapters/`、`sdk/` | 770 | 588 | LangGraph、AutoGen 适配器和 Python SDK |
-| `web/` | 559 | — | 面板前端 |
-
-内核相关的 Go 代码（`internal/` 加 `cmd/` 加 `guest/`）约 1.24 万行，其中最大的是沙箱，因为它要同时对付 bwrap、seccomp、Firecracker 三套东西，还要处理“文件句柄怎么安全地交进沙箱”这类细节（9.2 节）。
+按模块的明细见附录 B 表 B.1。内核相关的 Go 代码（`internal/` 加 `cmd/` 加 `guest/`）约 1.24 万行，其中最大的是沙箱，因为它要同时对付 bwrap、seccomp、Firecracker 三套东西，还要处理“文件句柄怎么安全地交进沙箱”这类细节（9.2 节）。
 
 ### 9.1.4 开发过程
 
@@ -135,9 +109,9 @@
 
 ### 9.3.1 两套环境
 
-平台硬要求是 openEuler，验收和实验结论一律以 openEuler 上的结果为准。我们实际用了两套 openEuler 环境（表 9.3）。
+平台硬要求是 openEuler，验收和实验结论一律以 openEuler 上的结果为准。我们实际用了两套 openEuler 环境（表 9.2）。
 
-表 9.3 两套 openEuler 环境
+表 9.2 两套 openEuler 环境
 
 | | 开发与功能验收 | 调度实验 |
 |---|---|---|
@@ -150,14 +124,7 @@
 
 ### 9.3.2 内核路线
 
-openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CONFIG_SCHED_CLASS_EXT`）。规划书 2.3 节预备了三条路线，最后的选择是（`docs/decisions.md` 2026-12-03）：
-
-- **路线二（比赛环境）**：保留 openEuler 26.09 用户态，自建 `6.18.48-schedx2` 内核跑天枢的 sched_ext 策略。
-- **路线三（兼容退路）**：没有可用 sched_ext 策略的机器上用 `enforcer: cgroup`，以 `cpu.weight` 执行类别权重，用户态 DAG、准入和 PSI 反馈照常。配置了 sched_ext 但启动时检测不到可用策略，守护进程自动回退到 cgroup 权重。实验记录实际使用的执行器。
-
-两条路线的真机对照都有：路线二单核上关键进程 4.436 s → 1.901 s（12.04，单次，`TestCloseoutCPUCompetition`）；路线三 4.41 s → 0.46 s（12.10，三轮中位数，`TestCloseoutCPUWeight`）。两次不是同一台机器、同一轮测的，**不能据此说哪条路线更快**（`docs/notes/2026-12-13-功能冻结检查.md`）。
-
-自建内核时遇到的接口差异：`scx_bpf_select_cpu_dfl` 在 6.18 里已经删掉，规划书代码 4.3 是照 6.12 写的。我们不实现 `.select_cpu`，唤醒时选 CPU 交回内核默认逻辑，三队列语义不受影响（`docs/notes/2026-12-04-第3周scx.md`）。
+openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CONFIG_SCHED_CLASS_EXT`）。我们定的是路线二：比赛环境保留 openEuler 26.09 用户态，按 openEuler 源码自建 `6.18.48-schedx2` 内核跑天枢的 sched_ext 策略；兼容退路是路线三：没有可用策略的机器上用 `cpu.weight` 执行类别权重，配置了 sched_ext 但启动时检测不到策略时守护进程自动回退（`docs/decisions.md` 2026-12-03）。两条路线的实现、和规划书代码的差异以及真机对照见第 4 章 4.7 节。
 
 ### 9.3.3 cgroup v2 与 PSI
 
@@ -171,16 +138,7 @@ openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CO
 
 ### 9.3.5 其他发行版差异
 
-表 9.4 openEuler 24.03 SP3 上的其他差异（`docs/notes/2026-11-18-openeuler-虚拟机.md`、`docs/env.md`）
-
-| 差异 | 处理 |
-|---|---|
-| 自带 Go 1.21.4，低于仓库要求的 1.22（`UseCgroupFD` 要 1.22） | 装 Go 1.27.4 到 `/usr/local/go` |
-| 没有 `patch` 命令 | 仓库脚本里需要打补丁的地方一律用 `git apply` |
-| 清华 PyPI 镜像在虚拟机里返回 403 | `make setup` 默认改用华为云镜像 |
-| 官方 dnf 源慢 | 换成华为云镜像 |
-| `bpftool` 在 `/usr/sbin`，普通用户 PATH 里没有 | Makefile 用 `command -v bpftool \|\| echo /usr/sbin/bpftool` 兜底 |
-| 官方镜像 root 默认密码公开、磁盘只有 40 GB | 装好公钥后关密码登录；`qemu-img resize` 加在线扩分区 |
+其余几处发行版差异（自带 Go 版本太旧、没有 `patch` 命令、PyPI 和 dnf 镜像、`bpftool` 不在普通用户的 PATH 里、官方镜像的默认密码和磁盘大小）和处理办法见附录 B 表 B.2。
 
 多系统兼容的结果（Ubuntu 24.04 上 `make check` 通过等）只作附加证据，见 `docs/compat.md`。
 
@@ -188,7 +146,7 @@ openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CO
 
 ### 9.4.1 三层测试
 
-表 9.5 测试分层
+表 9.3 测试分层
 
 | 层 | 命令 | 要不要 root | 内容 | 什么时候跑 |
 |---|---|---|---|---|
@@ -210,33 +168,15 @@ openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CO
 
 `scripts/freeze-check.sh` 把第 3 到 8 章的验收标准写成一个可以复跑的脚本：每一项一行 PASS/FAIL/SKIP，完整输出各写一个日志；每一项都用 `flock /root/oe-daemon.lock` 排队，和别的实验错开。
 
-表 9.6 功能冻结检查的 17 项（12.10 在 openEuler 上全部 PASS，`docs/notes/2026-12-13-功能冻结检查.md`）
-
-| # | 项 | 章 | 内容 |
-|---|---|---|---|
-| 1 | live-ch3-ch7 | 3、7 | 起独立 tianshud 现场实测：spawn、suspend/resume、kill 进程树、重启 3 次后停、kill -9 守护进程后 ps 一致、信箱背压、重启后投递、acb 单元测试 |
-| 2 | itest | 3–8 | 带 `itest` 标签的全部 Go 测试（bwrap、eBPF、Firecracker 打开） |
-| 3 | m1-all | 场景 | 场景一全部 20 个任务在真 tianshud 上跑完 |
-| 4–5 | data-accept、data-verify | 场景 | 场景二 5 个任务，原剧本和“数字由 Analyst 真算”剧本 |
-| 6 | ch6 | 6 | 第 6 章 5 条验收（共享、稳定前缀、存根、预算、403） |
-| 7 | bash-l1 | 5 | L1 里读私钥、联网、mount 被拒；`rm -rf` 后回滚 |
-| 8 | chaos | 5 | `tsctl chaos` 六种注入，其他 Agent 正常完成 |
-| 9 | l3 | 5 | microVM 里跑命令、快照池、`rm -rf /` 后回滚 |
-| 10 | l3-pool | 5 | 快照池开着时连续 20 个 L3 沙箱不冷启动 |
-| 11 | audit | 8 | 五份能力表启动时校验；越权工具被拒并进审计 |
-| 12 | bpf | 8 | 关掉第二层时 eBPF LSM 仍挡住读 `~/.ssh` |
-| 13 | trace | 8 | 运行时事件和内核事件串成任务树 |
-| 14–15 | attack-xread、attack-inject | 8 | 攻防演示：越权读、提示词注入 |
-| 16 | tool-loop | 6 | 模型驱动的工具循环（SDK、LangGraph） |
-| 17 | adapters | 场景 | LangGraph、AutoGen 适配器 |
+17 项覆盖第 3 到 8 章能自动判的验收标准，加上场景一 20 个任务、场景二两套剧本、两个攻防演示和两个框架适配器，逐项内容见附录 B 表 B.3。12.10 在 openEuler 上 17 项全部 PASS（`docs/notes/2026-12-13-功能冻结检查.md`）。
 
 全量约 20 分钟，`--quick` 只做第 1 项（约 2 分钟）。第一遍跑出来 3 项 FAIL，都在当天修掉：`TestCloseoutCPUCompetition` 在没有 sched_ext 的内核上报错（改成缺加载器时跳过）；场景一 17/20（9.6.4 节）；L3 一项是脚本自己的问题（`flock` 只能执行程序，调不了 shell 函数）。
 
-脚本覆盖不到、要人做的：第 4 章 sched_ext 与 PSI 的真机对照（只能在 schedx2 机器上跑）、面板截图、攻防视频、接口三方签核。
+脚本覆盖不到、要人做的：第 4 章 sched_ext 与 PSI 的真机对照（只能在 schedx2 机器上跑）、面板截图、攻防视频。
 
 ### 9.4.4 覆盖率
 
-表 9.7 核心包覆盖率（openEuler，root，`go test -tags itest -cover`，`docs/notes/a-line-closeout.md`）
+表 9.4 核心包覆盖率（openEuler，root，`go test -tags itest -cover`，`docs/notes/a-line-closeout.md`）
 
 | 包 | 覆盖率 | 轮次 |
 |---|---|---|
@@ -253,9 +193,9 @@ openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CO
 
 ## 9.5 扩展点
 
-天枢在几处容易变化的地方留了接口，换实现不用改调用方（表 9.8，`docs/design.md`）。
+天枢在几处容易变化的地方留了接口，换实现不用改调用方（表 9.5，`docs/design.md`）。
 
-表 9.8 扩展点
+表 9.5 扩展点
 
 | 扩展点 | 接口 | 位置 | 现有实现 |
 |---|---|---|---|
