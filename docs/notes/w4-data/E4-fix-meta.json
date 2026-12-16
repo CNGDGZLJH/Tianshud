@@ -1,0 +1,111 @@
+{
+  "experiment": {
+    "id": "E4",
+    "title": "容错",
+    "owner": "王浩",
+    "scenario": "swe, synth",
+    "hypothesis": "故障注入下天枢的任务成功率高于 B0，故障不扩散",
+    "metrics": [
+      "success",
+      "recovery_s",
+      "blast_radius"
+    ],
+    "runner": {
+      "cmd": [
+        ".venv/bin/python",
+        "bench/e4.py",
+        "--arm",
+        "{arm}",
+        "--scenario",
+        "{scen}",
+        "--fault-prob",
+        "{fault_prob}",
+        "--config",
+        "{config}",
+        "--seed",
+        "{seed}",
+        "--run",
+        "{run}",
+        "--timeout",
+        "180",
+        "--header"
+      ],
+      "timeout_s": 7200
+    },
+    "grid": {
+      "fix-synth-p0": {
+        "arm": "tianshu",
+        "scen": "synth",
+        "fault_prob": 0
+      },
+      "fix-synth-p5": {
+        "arm": "tianshu",
+        "scen": "synth",
+        "fault_prob": 0.05
+      },
+      "fix-synth-p10": {
+        "arm": "tianshu",
+        "scen": "synth",
+        "fault_prob": 0.1
+      },
+      "fix-synth-p20": {
+        "arm": "tianshu",
+        "scen": "synth",
+        "fault_prob": 0.2
+      },
+      "fix-swe-p0": {
+        "arm": "tianshu",
+        "scen": "swe",
+        "fault_prob": 0
+      },
+      "fix-swe-p5": {
+        "arm": "tianshu",
+        "scen": "swe",
+        "fault_prob": 0.05
+      },
+      "fix-swe-p10": {
+        "arm": "tianshu",
+        "scen": "swe",
+        "fault_prob": 0.1
+      },
+      "fix-swe-p20": {
+        "arm": "tianshu",
+        "scen": "swe",
+        "fault_prob": 0.2
+      }
+    },
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "2839949",
+    "git_dirty": null,
+    "kernel": "6.6.0-132.0.0.111.oe2403sp3.x86_64",
+    "os": "openEuler 24.03 (LTS-SP3)",
+    "machine": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12400F",
+    "cpu_count": 8,
+    "mem_gb": 11.4,
+    "cpu_governor": null,
+    "python": "3.11.6",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-16T16:57:27"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--exp",
+    "E4",
+    "--experiments",
+    "/root/e4-postfix-exp",
+    "--date",
+    "2026-12-16-postfix",
+    "--out",
+    "/root/e4-results"
+  ]
+}

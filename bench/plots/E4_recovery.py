@@ -6,7 +6,9 @@
 config 只有 p0、p5……，按天枢算。横轴读 fault_prob（旧名 fault_p）。
   成功率：场景三是完成的节点 / 30，场景一是隐藏测试通过的任务 / 20（先按种子算，再对种子求均值和标准差）；
   恢复时间：天枢是 Agent 从 →FAILED 到被重启成 READY；B0+重试是进程退出到重新拉起；B0 不恢复，没有这条线；
-  爆炸半径：自己没故障（场景一：任务里没触发故障），却因为别人的故障没完成（没通过）的节点（任务）数，目标 0。
+  爆炸半径（场景三）：自己没故障，依赖也都完成了，却因为别人的故障没完成的节点数，目标 0；
+  走完流程的比例（场景一，代替爆炸半径——四档的爆炸半径都是 0）：Planner→Coder→Tester→Reviewer 正常走完的任务比例，
+  比隐藏测试严：故障发生在 Coder 改完之后时，流程卡住了，隐藏测试照样能过。
 """
 
 import sys
@@ -20,7 +22,7 @@ ARMS = [
     ("b0r", "B0+重试", c.GRAYS[0]),
     ("b0", "B0", c.GRAYS[2]),
 ]
-SCENS = [("synth", "场景三（30 个 Agent）", "节点数（每次运行）"), ("swe", "场景一（20 个任务）", "任务数（每次运行）")]
+SCENS = [("synth", "场景三（30 个 Agent）", "节点数（每次运行）"), ("swe", "场景一（20 个任务，隐藏测试）", "")]
 
 
 def arm_of(r):
@@ -69,21 +71,33 @@ def draw(rows):
             plot(a1, *series(mine, succ, rate=True), color, label, clip=True)
             if key != "b0":
                 plot(a2, *series(mine, "recovery_s_mean"), color, label)
-            plot(a3, *series(mine, "blast_radius"), color, label)
+            if scen == "swe":  # 场景一各档的爆炸半径都是 0（B0 也是每个任务一个进程），改画走完流程的比例
+                for r in mine:
+                    n = c.num(r.get("n_tasks"))
+                    r["completed_rate"] = (c.num(r.get("completed")) or 0) / n if n else None
+                plot(a3, *series(mine, "completed_rate", rate=True), color, label, clip=True)
+            else:
+                plot(a3, *series(mine, "blast_radius"), color, label)
         a1.set_ylim(0, 1.05)
         c.percent(a1)
         a1.set_ylabel("成功率")
         a1.set_title(title, fontsize=9, loc="left")
         a2.set_ylim(bottom=0)
         a2.set_ylabel("恢复时间（秒）")
-        a3.set_ylim(bottom=-0.3)
-        a3.set_ylabel(f"爆炸半径：{unit}")
-        a1.legend(fontsize=7)
+        if scen == "swe":
+            a3.set_ylim(0, 1.05)
+            c.percent(a3)
+            a3.set_ylabel("走完流程的任务比例")
+        else:
+            a3.set_ylim(bottom=-0.3)
+            a3.set_ylabel(f"爆炸半径：{unit}")
         for ax in (a1, a2, a3):
             ax.set_xlabel("注入故障的概率")
             ax.set_xticks([0, 0.05, 0.1, 0.2])
             ax.grid(axis="x", visible=False)
-    fig.tight_layout()
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), fontsize=8, frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.25 / (2.5 * len(scens))))
     return fig
 
 
