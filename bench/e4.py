@@ -28,7 +28,9 @@ B0 一侧是正在跑、被同一进程里别人的故障连带杀掉的节点�
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import fcntl
 import io
 import os
 import shutil
@@ -273,6 +275,25 @@ def run(a) -> dict:
             shutil.rmtree(out, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def locked(a):
+    """和别人共用机器时按次排队（锁文件路径由环境变量给，没给就不锁）：
+
+    E4_MEASURE_LOCK 取共享锁（测延迟的实验拿独占锁，等这一次跑完就能插进来）；
+    E4_DAEMON_LOCK 只在天枢一档取独占锁（同一时刻只起一个 tianshud），B0 两档不起 tianshud，不排这个队。
+    """
+    with contextlib.ExitStack() as st:
+        for var, mode, need in (
+            ("E4_MEASURE_LOCK", fcntl.LOCK_SH, True),
+            ("E4_DAEMON_LOCK", fcntl.LOCK_EX, a.arm == "tianshu"),
+        ):
+            path = os.environ.get(var)
+            if path and need:
+                f = st.enter_context(open(path, "a"))  # noqa: SIM115
+                fcntl.flock(f, mode)
+        yield
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="E4 容错实验的一次运行")
     ap.add_argument(
@@ -289,7 +310,8 @@ def main(argv=None) -> int:
     ap.add_argument("--keep", action="store_true", help="保留记录目录")
     ap.add_argument("--header", action="store_true")
     a = ap.parse_args(argv)
-    row = run(a)
+    with locked(a):
+        row = run(a)
     if a.scenario == "swe":
         import e4_swe
 

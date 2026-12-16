@@ -11,10 +11,11 @@ runner:
   #   scen=synth 是场景三 e4 预设（30 个 Agent）；scen=swe 是场景一的 20 个任务一起跑（bench/e4_swe.py）。
   # --timeout 180：hang 故障睡 600 秒，两边都发现不了（监督树只管进程退出和 cgroup 被外部冻结），
   #   180 秒足够其余部分跑完（场景三关键路径约 5 秒，场景一单个任务模拟服务下约 2 秒）。
-  # 和别人共用 openEuler 虚拟机时，每次运行包上 flock（见 docs/notes/2026-12-15-E4正式.md 的复跑命令）。
+  # 和别人共用 openEuler 虚拟机时，设环境变量 E4_MEASURE_LOCK、E4_DAEMON_LOCK，每次运行自己排队取锁
+  #   （bench/e4.py 的 locked；见 docs/notes/2026-12-16-E4正式.md 的复跑命令）。timeout_s 含排队时间，所以放宽。
   cmd: [.venv/bin/python, bench/e4.py, --arm, "{arm}", --scenario, "{scen}", --fault-prob, "{fault_prob}",
         --config, "{config}", --seed, "{seed}", --run, "{run}", --timeout, "180", --header]
-  timeout_s: 1800
+  timeout_s: 7200
 # 规划书表 9.1：故障概率 0、5%、10%、20%
 grid:
   tianshu-synth-p0: {arm: tianshu, scen: synth, fault_prob: 0}
