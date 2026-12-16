@@ -131,7 +131,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802（http.server 规定的方法名）
         if self.path.rstrip("/") != "/stats":
-            self.send_error(404, "GET 只支持 /stats")
+            # 状态行只能是 latin-1，中文放进正文；否则 send_error 编码失败、直接断连，
+            # 用 GET /v1/models 探活的驱动（bench/accept/ch6.py、tools/attacks/xread.py）就一直等到超时
+            self.send_error(404, "Not Found", "GET 只支持 /stats")
             return
         with Handler.stats_lock:
             st = {"requests": Handler.requests, "injected_503": Handler.injected, "error_rate": Handler.error_rate}
