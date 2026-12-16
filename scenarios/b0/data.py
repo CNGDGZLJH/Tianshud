@@ -41,6 +41,7 @@ from check import check_report  # noqa: E402
 from collect import COLUMNS  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Send  # noqa: E402
+from msgcount import measure  # noqa: E402
 from roles import (  # noqa: E402
     MAX_STEPS,
     NO_RESULT,
@@ -56,7 +57,7 @@ from b0.agent import Agent, Mail, StepLimitError  # noqa: E402
 from b0.hosttools import ToolError  # noqa: E402
 from b0.llm import LLM, Backend, DeadlineError, Usage  # noqa: E402
 
-EXTRA = ["task", "n_agents", "msg_bytes"]
+EXTRA = ["task", "n_agents", "msg_bytes", "msg_tokens"]
 
 
 class State(TypedDict, total=False):
@@ -79,6 +80,7 @@ class Team:
         self.data_desc = data_desc
         self.n_agents = 0
         self.msg_bytes = 0
+        self.msg_tokens = 0
         self.lock = threading.Lock()  # Analyst 在几个线程里并行跑
 
     def new_agent(self, role: str, name: str) -> Agent:
@@ -105,6 +107,7 @@ class Team:
                 f"analyst-{k}", f"{self.tag}{sub_tag(k)}\n子问题：{sub}", [{"role": "user", "content": self.data_desc}]
             )
             self.msg_bytes += mail.nbytes()
+            self.msg_tokens += mail.ntokens()
             sends.append(Send("analyst", {"k": k, "sub": sub}))
         return sends
 
@@ -123,7 +126,9 @@ class Team:
         me.add("user", question_text(self.task))
         for f in sorted(state.get("findings") or [], key=lambda f: f["k"]):
             m = me.add("user", f"子问题 {f['k']}：{f['sub']}\n{f['text']}")
-            self.msg_bytes += len(m["content"].encode())  # Analyst → Reporter 的结论
+            b, t = measure(m["content"])  # Analyst → Reporter 的结论
+            self.msg_bytes += b
+            self.msg_tokens += t
         report, _ = me.think(ROLE_TOOLS["reporter"], MAX_STEPS)
         return {"report": report}
 
@@ -195,6 +200,7 @@ def run(args, usage: Usage | None = None) -> dict:
             "task": task["id"],
             "n_agents": team.n_agents,
             "msg_bytes": team.msg_bytes,
+            "msg_tokens": team.msg_tokens,
         }
     finally:
         if not args.keep:

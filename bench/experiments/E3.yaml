@@ -5,13 +5,15 @@ owner: 王浩
 scenario: standalone
 hypothesis: "microVM 快照恢复的启动延迟接近进程级沙箱"
 metrics: [start_latency_ms, mem_mb]
-# L0-host（不进沙箱的对照）和 L1（bubblewrap）由 bench/e3.py 测，要 root（内存一项建临时 cgroup）。
-# L3 冷启动、快照恢复两档由 internal/sandbox 的 Firecracker 测试输出（!54，见 internal/sandbox/README.md），
-# 两边的 CSV 怎么合到一起见 docs/notes/2026-12-04-E3沙箱.md。Docker 一档需要在 openEuler 上装容器运行时，还没做。
+# L0-host（不进沙箱的对照）、L1（bubblewrap）、Docker（docker run --rm，busybox:1.36）由 bench/e3.py 测，要 root
+# （内存一项建临时 cgroup）；Docker 一档要 dockerd 在跑、本地已有镜像（openEuler 源里的 moby 25，12.15 起装在 oe 上）。
+# L3 冷启动、快照恢复两档由 internal/sandbox 的 TestE3L3Bench 输出（Firecracker，环境变量见那个文件）。
+# 12.16 正式结果和复跑命令见 docs/notes/2026-12-16-E3正式.md。
 runner:
   cmd: [python3, bench/e3.py, --config, "{config}", --n, "20"]
   timeout_s: 300
 grid:
   L0-host: {}
   L1: {}
+  Docker: {}
 seeds: [1, 2, 3, 4, 5]

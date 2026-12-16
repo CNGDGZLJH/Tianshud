@@ -1,0 +1,11 @@
+exp,config,scenario,seed,run,makespan_s,tokens_prompt,tokens_cached,tokens_output,cost_cny,success,oom,restarts,p95_latency_ms,task,latency_us,latency_us_p50,latency_us_p95,latency_us_p99,n,path,mode,wall_s,status
+E7,baseline,standalone,1,0,,,,,,,,,,,77.86,74.97,96.78,109.75,5000,/v1/agents,baseline,0.47,ok
+E7,baseline,standalone,2,0,,,,,,,,,,,84.78,80.53,106.14,118.55,5000,/v1/agents,baseline,0.508,ok
+E7,baseline,standalone,3,0,,,,,,,,,,,81.29,77.3,104.2,118.94,5000,/v1/agents,baseline,0.489,ok
+E7,baseline,standalone,4,0,,,,,,,,,,,85.53,78.31,110.59,121.08,5000,/v1/agents,baseline,0.509,ok
+E7,baseline,standalone,5,0,,,,,,,,,,,83.4,77.16,109.7,122.67,5000,/v1/agents,baseline,0.5,ok
+E7,tianshud,standalone,1,0,,,,,,,,,,,89.93,86.08,105.81,158.13,5000,/v1/agents,api,0.529,ok
+E7,tianshud,standalone,2,0,,,,,,,,,,,89.37,84.4,119.64,140.52,5000,/v1/agents,api,0.519,ok
+E7,tianshud,standalone,3,0,,,,,,,,,,,88.57,86.68,99.57,134.87,5000,/v1/agents,api,0.515,ok
+E7,tianshud,standalone,4,0,,,,,,,,,,,89.83,88.01,101.68,135.72,5000,/v1/agents,api,0.521,ok
+E7,tianshud,standalone,5,0,,,,,,,,,,,91.45,86.52,113.03,142.64,5000,/v1/agents,api,0.534,ok

@@ -21,6 +21,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sdk" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # scenarios/，msgcount 在这里
+
+from msgcount import measure  # noqa: E402
 
 import tianshu  # noqa: E402
 from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
@@ -83,7 +86,13 @@ def bytes_key(agent_id: str) -> str:
     return f"swe-bytes-{agent_id}"
 
 
+def tokens_key(agent_id: str) -> str:
+    """黑板上放这个 Agent 发出的消息 token 数的键（实验 E5，口径同 bytes_key，计数见 scenarios/msgcount.py）。"""
+    return f"swe-tokens-{agent_id}"
+
+
 _sent_bytes = 0
+_sent_tokens = 0
 
 
 def send(me: tianshu.Agent, to: str, text: str, refs: list[str] | None = None, kind: str = "request"):
@@ -93,8 +102,10 @@ def send(me: tianshu.Agent, to: str, text: str, refs: list[str] | None = None, k
     Planner → Coder 派活、Coder → Tester 补丁、Tester → Reviewer 测试结果、Reviewer → Coder 打回。
     通过、放弃、收工这些控制消息照旧用 me.send，不计。
     """
-    global _sent_bytes
-    _sent_bytes += len(text.encode()) + sum(len(r.encode()) for r in refs or [])
+    global _sent_bytes, _sent_tokens
+    b, t = measure(text, refs)
+    _sent_bytes += b
+    _sent_tokens += t
     return me.send(to, text, refs=refs, kind=kind)
 
 
@@ -102,6 +113,7 @@ def exit_with(me: tianshu.Agent, result: str) -> None:
     """把累计的字节数放上黑板，再退出。"""
     try:
         me.board(bytes_key(me.id)).cas(0, _sent_bytes)
+        me.board(tokens_key(me.id)).cas(0, _sent_tokens)
     except TianshuError as e:
         print(f"记字节数失败：{e}", file=sys.stderr)
     me.exit(result=result)

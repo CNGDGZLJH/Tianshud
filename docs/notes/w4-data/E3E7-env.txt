@@ -1,0 +1,19 @@
+start 2026-12-16 17:04:51 UTC+8
+commit d0d9ec3b5ff3587ba7537b00a3dbb38f551c550e
+6.6.0-132.0.0.111.oe2403sp3.x86_64
+8
+               total        used        free      shared  buff/cache   available
+Mem:           11706         707        5528         109        5898       10998
+bubblewrap 0.8.0
+bpf_stats_enabled 原值 1，测量期间 0
+常驻的遗留 LSM 程序：
+1638: lsm  name ts_file_open  tag 84f670e88f62ccf0  gpl run_time_ns 885661747 run_cnt 11769048
+	loaded_at 2026-12-03T13:16:21+0000  uid 0
+--
+1639: lsm  name ts_socket_connect  tag eebba2458cb63686  gpl run_time_ns 176139799 run_cnt 653640
+	loaded_at 2026-12-03T13:16:21+0000  uid 0
+没有其他 tianshud
+ 09:04:52 up 17 days,  5:46,  0 user,  load average: 0.02, 0.08, 0.15
+Firecracker v1.18.0
+docker 25.0.3
+end 2026-12-16 17:12:16 UTC+8

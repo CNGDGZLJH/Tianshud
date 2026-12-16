@@ -1,0 +1,86 @@
+{
+  "experiment": {
+    "id": "E7-scene",
+    "title": "开销（场景级，开关 eBPF 探针）",
+    "owner": "安南",
+    "scenario": "swe, data",
+    "hypothesis": "eBPF 探针让场景总完成时间增加很少",
+    "metrics": [
+      "makespan_s"
+    ],
+    "runner": {
+      "cmd": [
+        ".venv/bin/python",
+        "bench/arm.py",
+        "--exp",
+        "E7-scene",
+        "--task",
+        "{task}",
+        "--arm",
+        "share",
+        "--label",
+        "{config}",
+        "--probes",
+        "{probes}",
+        "--no-delay",
+        "--seed",
+        "{seed}",
+        "--run",
+        "{run}",
+        "--header"
+      ],
+      "timeout_s": 600
+    },
+    "grid": {
+      "probe-off": {
+        "probes": "off"
+      },
+      "probe-on": {
+        "probes": "on"
+      }
+    },
+    "tasks": [
+      "humanize-001",
+      "humanize-002",
+      "toolz-001",
+      "toolz-002",
+      "inflection-001",
+      "data-001",
+      "data-002",
+      "data-003",
+      "data-004",
+      "data-005"
+    ],
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "d0d9ec3b5ff3587ba7537b00a3dbb38f551c550e",
+    "git_dirty": null,
+    "kernel": "6.6.0-132.0.0.111.oe2403sp3.x86_64",
+    "os": "openEuler 24.03 (LTS-SP3)",
+    "machine": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12400F",
+    "cpu_count": 8,
+    "mem_gb": 11.4,
+    "cpu_governor": null,
+    "python": "3.11.6",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-16T09:09:29"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--exp",
+    "E7-scene",
+    "--date",
+    "E7-scene-formal-1216",
+    "--out",
+    "/root/e357/out-1216/results"
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "experiment": {
+    "id": "E5",
+    "title": "通信",
+    "owner": "安南",
+    "scenario": "swe, data",
+    "hypothesis": "传句柄比框架原生传消息少传大量字节和 token",
+    "metrics": [
+      "bytes",
+      "tokens_prompt"
+    ],
+    "runner": {
+      "cmd": [
+        "flock",
+        "-s",
+        "/root/oe-measure.lock",
+        "flock",
+        "/root/oe-daemon.lock",
+        ".venv/bin/python",
+        "bench/arm.py",
+        "--exp",
+        "E5",
+        "--task",
+        "{task}",
+        "--arm",
+        "{config}",
+        "--seed",
+        "{seed}",
+        "--run",
+        "{run}",
+        "--header"
+      ],
+      "timeout_s": 1800
+    },
+    "grid": {
+      "B0": {},
+      "share": {}
+    },
+    "tasks": [
+      "humanize-001",
+      "humanize-002",
+      "toolz-001",
+      "toolz-002",
+      "inflection-001",
+      "data-001",
+      "data-002",
+      "data-003",
+      "data-004",
+      "data-005"
+    ],
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "d0d9ec3b5ff3587ba7537b00a3dbb38f551c550e",
+    "git_dirty": null,
+    "kernel": "6.6.0-132.0.0.111.oe2403sp3.x86_64",
+    "os": "openEuler 24.03 (LTS-SP3)",
+    "machine": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12400F",
+    "cpu_count": 8,
+    "mem_gb": 11.4,
+    "cpu_governor": null,
+    "python": "3.11.6",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-16T08:18:14"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--experiments",
+    "/root/e357/out-1216/exp5",
+    "--exp",
+    "E5",
+    "--date",
+    "E5-formal-1216",
+    "--out",
+    "/root/e357/out-1216/results"
+  ]
+}
