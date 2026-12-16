@@ -66,6 +66,14 @@ func TestM1RoleWorkspace(t *testing.T) {
 		!strings.Contains(string(res.Stdout), "No such file or directory") || !strings.Contains(string(res.Stdout), "[退出码 1]") {
 		t.Fatalf("read_file 读不存在的文件：%q %d %v", res.Stdout, res.ExitCode, err)
 	}
+	// grep 不存在的路径（退出码 2）：同样交回报错和退出码（12.16 E2）；没有匹配（退出码 1）照旧不算失败
+	if res, err := ex.RunTool(context.Background(), "a", "planner", "grep", map[string]any{"pattern": "value", "path": "naturalsize"}); err != nil || res.ExitCode != 2 ||
+		!strings.Contains(string(res.Stdout), "No such file or directory") || !strings.Contains(string(res.Stdout), "[退出码 2]") {
+		t.Fatalf("grep 不存在的路径：%q %d %v", res.Stdout, res.ExitCode, err)
+	}
+	if res, err := ex.RunTool(context.Background(), "a", "planner", "grep", map[string]any{"pattern": "没有这个词", "path": "."}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("grep 没有匹配：%q %d %v", res.Stdout, res.ExitCode, err)
+	}
 	patch := "git apply <<'EOF'\n--- a/humanize/demo.py\n+++ b/humanize/demo.py\n@@ -1 +1 @@\n-value = 1\n+value = 2\nEOF"
 	call("coder", "bash", map[string]any{"cmd": patch})
 	if out := call("coder", "bash", map[string]any{"cmd": "git diff"}); !strings.Contains(out, "+value = 2") {
