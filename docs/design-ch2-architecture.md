@@ -1,8 +1,6 @@
 # 第 2 章 总体设计
 
 > 执笔：安南。对应评分：设计创新、工程实现质量。
-> 本章讲设计主线怎么落到模块、模块之间怎么协作、一次任务的完整路径；每个模块的细节在第 3 到 8 章。
-> 接口以 `docs/api.md` 为准，本章只列骨架。
 
 ## 2.1 设计主线：把 Agent 当进程来管
 
@@ -25,36 +23,7 @@
 
 ## 2.2 架构
 
-天枢由一个守护进程 `tianshud`（Go，单个二进制）和若干客户端组成（第 1 章图 1.1）。
-
-- **控制面**决定「谁、何时、用多少」：
-  - 生命周期：维护 ACB 和状态机，派生、挂起、恢复、终止 Agent，监督树负责重启。
-  - 调度器：任务 DAG、动态任务、资源准入、优先级，PSI 反馈环在压力大时降权或挂起。
-  - 上下文管理器：段与视图、稳定前缀、换出与压缩。
-  - 通信总线：信箱、发布订阅、黑板，持久化到 SQLite，重启后未投递的消息重投。
-- **执行面**负责「在哪、怎么、能不能」：
-  - 沙箱管理：L1 是 bubblewrap 加临时 cgroup，L3 是 Firecracker microVM 和快照。
-  - 策略引擎：按角色的能力表（`policies/*.yaml`），审计记录带统一序号。
-  - 模型网关：DeepSeek、vLLM、模拟服务三种后端，限流、优先级出队、记账、缓存亲和、KV 准入。
-  - 观测：事件按 Agent 分发，经 SSE 推给面板和 Agent 自己。
-- **持久层**是一个 SQLite 文件（WAL 模式）：ACB、状态转换、任务、未投递的消息、检查点、审计都在这里，tianshud 崩溃重启后据此恢复。
-- **客户端**：
-  - Python SDK（`sdk/python`，只用标准库）
-  - LangGraph、AutoGen 适配器（`adapters/`）
-  - 命令行 `tsctl`
-  - 观测面板（`web/`）
-
-**模块的负责人和代码位置**
-
-| 模块 | 负责 | 代码 |
-|---|---|---|
-| 生命周期、ACB、监督树 | 刘金河 | `internal/acb`、`internal/lifecycle`、`internal/cgroup`、`internal/store` |
-| 调度器 | 刘金河 | `internal/sched`、`cmd/tianshud/feedback.go` |
-| 通信总线 | 刘金河 | `internal/bus` |
-| 沙箱、策略、审计 | 王浩 | `internal/sandbox`、`internal/policy`、`internal/obs`、`policies/`、`guest/` |
-| 上下文管理器、模型网关 | 安南 | `internal/ctxmgr`、`internal/gateway` |
-| 接口层 | 共用 | `internal/api`（HTTP 路由、鉴权）、`cmd/tianshud`（装配） |
-| SDK、适配器、场景、评测、面板 | 安南 | `sdk/`、`adapters/`、`scenarios/`、`bench/`、`web/` |
+天枢由一个守护进程 `tianshud`（Go，单个二进制）和若干客户端组成（第 1 章图 1.1）。**控制面**决定「谁、何时、用多少」：生命周期（ACB、状态机、派生挂起恢复终止、监督树重启，第 3 章）、调度器（任务 DAG、动态任务、资源准入、PSI 反馈，第 4 章）、上下文管理器（段与视图、稳定前缀、换出与压缩，第 6 章）、通信总线（信箱、发布订阅、黑板，第 7 章）。**执行面**负责「在哪、怎么、能不能」：沙箱管理（L1 bubblewrap 加临时 cgroup，L3 Firecracker microVM 和快照，第 5 章）、策略引擎与审计（按角色的能力表 `policies/*.yaml`，第 8 章）、模型网关（DeepSeek、vLLM、模拟服务三种后端，限流、优先级出队、记账、缓存亲和、KV 准入，第 6 章）、观测（事件按 Agent 分发，经 SSE 推给面板）。**持久层**是一个 SQLite 文件（WAL 模式）：ACB、状态转换、任务、未投递的消息、检查点、审计都在这里，tianshud 崩溃重启后据此恢复。**客户端**有 Python SDK（`sdk/python`，只用标准库）、LangGraph 和 AutoGen 适配器（`adapters/`）、命令行 `tsctl` 和观测面板（`web/`）。各模块的代码位置和规模见第 9 章 9.1 节。
 
 ## 2.3 接口：像系统调用一样窄
 
@@ -106,14 +75,7 @@ sequenceDiagram
 
 **图 2.1 一次模型调用、一次工具调用和一次交接的完整路径。**
 
-整个任务的过程：
-
-1. **提交任务。** 场景脚本以 root 身份 `POST /v1/tasks`，带上 Planner 程序的 argv 和库的工作目录。调度器检查依赖和资源向量，能准入时启动 Planner：建 cgroup，设好 `TIANSHU_AGENT_ID`，ACB 记下任务 ID 和工作目录。
-2. **派生队伍。** Planner 读 issue、写修复计划（各存成一个 task 段），`POST /v1/agents` 派生 Coder、Tester、Reviewer。子 Agent 继承任务 ID、工作目录和上下文视图（写时复制）。队伍名单用 CAS 写到黑板上。
-3. **派活。** Planner 给 Coder 发消息，`refs` 里只放 issue 和计划两个段的句柄；Coder 收信时 tianshud 给它授权，它把这两个段映射进自己的视图，正文不复制。
-4. **干活。** Coder 反复调用模型和工具（图 2.1），补丁交给 Tester；Tester 在同一份工作副本上跑测试，把结果交给 Reviewer；Reviewer 不通过就带着审查意见段打回 Coder，最多三轮（`scenarios/swe/agents/common.py` 的 `MAX_ROUNDS = 3`）。
-5. **结束。** Reviewer 通过后通知 Planner，各 Agent 退出（EXITED），任务标记完成。全过程的状态转换、模型和工具用量都记在 ACB 和 SQLite 里，`tsctl ps` 和观测面板实时可见。
-6. **出错时。** 某个 Agent 崩溃，监督树决定是否重启（!19 改成按时间窗口内的失败次数判断，重启前把最近的检查点写回 ACB）；危险的 L3 工具执行前打快照，出错回滚。单个 Agent 的故障不影响其他 Agent。
+整个任务的过程：场景脚本以 root 身份 `POST /v1/tasks` 提交 Planner，调度器检查依赖和资源向量，准入后建 cgroup、启动 Planner。Planner 把 issue 和修复计划各存成一个段，派生 Coder、Tester、Reviewer（子 Agent 继承任务 ID、工作目录和上下文视图，写时复制），队伍名单用 CAS 写到黑板上。派活的消息里只放两个段的句柄，Coder 收信时 tianshud 给它授权、映射进视图，正文不复制。之后 Coder、Tester、Reviewer 按图 2.1 的方式反复调用模型和工具、传句柄交接，Reviewer 不通过就带着审查意见段打回，最多三轮。Reviewer 通过后各 Agent 退出，任务标记完成；全过程的状态转换和用量都记在 ACB 和 SQLite 里，`tsctl ps` 和观测面板实时可见。某个 Agent 崩溃时由监督树决定是否重启，L3 工具执行前打快照、出错回滚，单个 Agent 的故障不影响其他 Agent。
 
 ## 2.5 几个关键的设计决定
 
@@ -132,11 +94,11 @@ sequenceDiagram
 ## 2.6 局限
 
 - **只做单机。** 多机编排留给第 12 章。
-- **内核调度取决于内核版本。** openEuler 24.03 LTS SP3 是 6.6 内核（`6.6.0-132.0.0.111.oe2403sp3`），没有 sched_ext，也没有编进 Landlock（`docs/env.md`）。我们定了路线二：比赛环境用 openEuler 26.09 用户态加自建的 `6.18.48-schedx2` 内核跑 sched_ext 策略；没有这个内核的机器走路线三，调度只经 `cpu.weight` 落地（`docs/decisions.md` 2026-12-03，第 4 章 4.7 节、第 9 章 9.3.2 节）。文件边界靠 bubblewrap 挂载和 eBPF LSM，不依赖 Landlock。
+- **内核调度取决于内核版本。** openEuler 24.03 LTS SP3 是 6.6 内核（`6.6.0-132.0.0.111.oe2403sp3`），没有 sched_ext，也没有编进 Landlock（`docs/env.md`）。我们定了路线二：比赛环境用 openEuler 26.09 用户态加自建的 `6.18.48-schedx2` 内核跑 sched_ext 策略；没有这个内核的机器走路线三，调度只经 `cpu.weight` 落地（`docs/decisions.md` 2026-12-03，第 4 章 4.7 节、第 9 章 9.3 节）。文件边界靠 bubblewrap 挂载和 eBPF LSM，不依赖 Landlock。
 - **身份认定依赖 cgroup 布局。** Agent 进程必须留在 tianshud 分给它的 cgroup 里；Agent 自己再起的子进程也在同一个 cgroup 里，在天枢看来就是同一个 Agent（框架适配器因此让每个节点在 tianshud 派生的子 Agent 里跑，见 `adapters/langgraph/README.md`）。
 - **上下文视图只增不减。** 框架自己截短历史时，旧段只能交给 tianshud 的压缩处理，不能由框架直接删。
 - **运行时本身有开销**：每次模型、工具调用多一次本地 HTTP 往返和一次 SQLite 写入。量化见 E7。
 
 ## 2.7 代码现状
 
-12.13 功能冻结时，main 上已合入 90 余个合并请求，第 3 到 8 章的模块全部落地，功能冻结检查 17 项在 openEuler 上全部通过（第 9 章 9.4.3 节）。各模块的代码规模见第 9 章 9.1 节，五个扩展点（内核调度落地、microVM 后端、模型后端、上下文压缩策略、能力表；其中 microVM 后端只定义了接口，快照池还没接上）见第 9 章 9.5 节，每个合并请求落地了什么见附录 A。
+12.13 功能冻结时，main 上已合入 90 余个合并请求，第 3 到 8 章的模块全部落地，功能冻结检查 17 项在 openEuler 上全部通过（第 9 章 9.4 节）。各模块的代码规模见第 9 章 9.1 节，五个扩展点（内核调度落地、microVM 后端、模型后端、上下文压缩策略、能力表；其中 microVM 后端的接口已定义，快照池已接进 tianshud 但还没经过这个接口）见第 9 章 9.5 节，每个合并请求落地了什么见附录 A。

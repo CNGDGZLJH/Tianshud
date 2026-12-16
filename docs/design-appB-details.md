@@ -4,31 +4,32 @@
 
 ## B.1 代码规模（按模块）
 
-**表 B.1 代码规模**（按模块，只算程序代码，单位：行；main `ea91ac8`，统计口径见第 9 章 9.1.1 节）
+**表 B.1 代码规模**（按模块，只算程序代码，单位：行；main `e94ce02`，统计口径见第 9 章 9.1 节）
 
 | 模块 | 代码 | 测试 | 对应章节 |
 |---|---|---|---|
-| `internal/sandbox` | 2,349 | 1,411 | 第 5 章：L1 bwrap、seccomp、L3 Firecracker、快照池、检查点 |
-| `internal/obs` | 1,191 | 550 | 第 8 章：事件、任务树、审计哈希链、eBPF 桥 |
-| `internal/api` | 1,177 | 1,170 | 表 2.1 的 HTTP 接口（Unix 套接字） |
+| `internal/sandbox` | 2,397 | 1,811 | 第 5 章：L1 bwrap、seccomp、L3 Firecracker、快照池、检查点 |
+| `internal/obs` | 1,197 | 572 | 第 8 章：事件、任务树、审计哈希链、eBPF 桥 |
+| `internal/api` | 1,189 | 1,252 | HTTP 接口（Unix 套接字） |
 | `internal/ctxmgr` | 1,099 | 629 | 第 6 章：段、视图、换出、压缩、回收 |
-| `internal/gateway` | 974 | 826 | 第 6 章：模型网关、缓存亲和、KV 准入、重试熔断 |
-| `cmd/tianshud` | 945 | 1,358 | 守护进程主程序；真机集成测试 `TestCloseout*` 在这里 |
+| `cmd/tianshud` | 1,064 | 2,064 | 守护进程主程序；真机集成测试 `TestCloseout*` 在这里 |
+| `internal/gateway` | 974 | 830 | 第 6 章：模型网关、缓存亲和、KV 准入、重试熔断 |
+| `internal/lifecycle` | 957 | 748 | 第 3 章：生命周期、监督树、崩溃恢复 |
 | `internal/sched` | 818 | 567 | 第 4 章：两级调度、准入、PSI、执行器 |
-| `internal/lifecycle` | 790 | 547 | 第 3 章：生命周期、监督树、崩溃恢复 |
-| `cmd/tsctl`、`cmd/tsbpf` | 922 | 190 | 命令行、eBPF 加载工具 |
+| `cmd/tsctl`、`cmd/tsbpf` | 968 | 197 | 命令行、eBPF 加载工具 |
 | `guest/`（tsagent、协议） | 638 | 295 | microVM 里的 PID 1 和宿主之间的 vsock 协议 |
-| `internal/policy` | 523 | 816 | 第 8 章：能力表、工具执行器 |
+| `internal/policy` | 530 | 824 | 第 8 章：能力表、工具执行器 |
 | `internal/store` | 317 | 241 | SQLite 持久化（ACB、迁移、检查点） |
-| `internal/bus` | 251 | 251 | 第 7 章：信箱、发布订阅、共享段 |
-| `internal/cgroup`、`acb`、`config`、`version` | 405 | 208 | cgroup v2 封装、ACB 定义、配置 |
-| `bpf/` | 486 | — | 四个 eBPF 程序和 scx 加载器 |
-| `bench/` | 2,947 | 298 | 第 10 章的实验驱动、汇总、出图 |
-| `scenarios/` | 2,575 | 1,083 | 场景一、二、三和 B0 对照 |
-| `tools/` | 1,383 | 544 | 模拟模型服务、观测面板、攻防演示 |
-| `scripts/` | 1,081 | — | 验收和环境脚本 |
+| `internal/bus` | 290 | 328 | 第 7 章：信箱、发布订阅、黑板 |
+| `internal/cgroup`、`acb`、`config`、`version` | 422 | 208 | cgroup v2 封装、ACB 定义、配置 |
+| `bpf/` | 514 | — | LSM、观测探针、sched_ext 策略和加载器 |
+| `bench/` | 4,335 | 317 | 第 10 章的实验驱动、汇总、出图 |
+| `scenarios/` | 2,708 | 1,175 | 场景一、二、三和 B0 对照 |
+| `tools/` | 1,403 | 573 | 模拟模型服务、观测面板后端、攻防演示、LLM 生成策略 |
+| `scripts/` | 1,302 | — | 验收和环境脚本 |
 | `adapters/`、`sdk/` | 770 | 588 | LangGraph、AutoGen 适配器和 Python SDK |
 | `web/` | 559 | — | 面板前端 |
+| `docs/`（排版、出图脚本） | 1,697 | — | 设计文档排版、PPT 出图 |
 
 ## B.2 openEuler 24.03 SP3 上的其他差异
 
