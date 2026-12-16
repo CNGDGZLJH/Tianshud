@@ -8,7 +8,8 @@
     python3 docs/paper/build.py --prune      # 顺便删掉 docs/paper/figs 里不再用到的 Mermaid 图
 
 做法：按 docs/design.md 的章节表找每章的文件（表里没写链接的，按 docs/design-ch<n>-*.md 找；
-都找不到就放一页占位），用下面的小转换器把 Markdown 转成 Typst，再用 docs/paper/main.typ
+都找不到就放一页占位），第 12 章之后按文件名接上附录 docs/design-app*.md，
+用下面的小转换器把 Markdown 转成 Typst，再用 docs/paper/main.typ
 （封面、目录、页眉页码、表格和代码样式）编译成 docs/paper/天枢设计文档.pdf。
 不依赖 pandoc 和联网下载的 Typst 包，只要 python3 和 typst。
 
@@ -605,9 +606,14 @@ def main():
         else:
             parts.append(placeholder(n, title, desc, owner))
             missing.append(n)
+    # 附录：docs/design-app<字母>-*.md，按文件名排在第 12 章之后；文件里自己写「# 附录 A …」
+    apps = sorted(glob.glob(os.path.join(DOCS, "design-app*.md")))
+    for f in apps:
+        CUR_DIR = os.path.dirname(f)
+        parts.append("// ---- {}\n{}".format(os.path.relpath(f, ROOT), convert(open(f, encoding="utf-8").read())))
     with open(os.path.join(build, "body.typ"), "w", encoding="utf-8") as fp:
         fp.write('// 由 docs/paper/build.py 生成，不要手改\n#import "../main.typ": *\n\n' + "\n".join(parts))
-    print("章节：已有 {}；占位 {}".format(have, missing or "无"))
+    print("章节：已有 {}；占位 {}；附录 {}".format(have, missing or "无", [os.path.basename(f) for f in apps] or "无"))
     stale = sorted(set(os.path.basename(f) for f in glob.glob(os.path.join(FIGS, "mermaid-*.png"))) - USED_FIGS)
     for f in stale:
         if args.prune:
