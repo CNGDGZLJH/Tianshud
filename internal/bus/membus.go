@@ -33,6 +33,12 @@ type MemBus struct {
 	sendMu sync.Mutex
 	log    Log
 
+	// inflight 记每个 Agent 已经取走、还没处理完的消息（取走即视为在途，
+	// 下一次 Recv 或 Requeue 时结算）。redo 是 Requeue 放回来、要先于信箱
+	// 投递的消息。两者都只在内存里，见 Requeue 的说明。
+	inflight map[string][]Message
+	redo     map[string][]Message
+
 	beginWait func(string) func()
 	onWait    func(agent string) // 进入阻塞前调用（lifecycle 注入：THINKING→WAITING）
 	onWake    func(agent string) // 被唤醒后调用（WAITING→READY）
@@ -60,6 +66,9 @@ func NewMemBus(opts ...Option) (*MemBus, error) {
 		boxes: map[string]chan Message{},
 		subs:  map[string]map[string]bool{},
 		board: map[string]Entry{},
+
+		inflight: map[string][]Message{},
+		redo:     map[string][]Message{},
 	}
 	for _, o := range opts {
 		o(b)
@@ -120,13 +129,31 @@ func (b *MemBus) Send(ctx context.Context, m Message) error {
 }
 
 // Recv 阻塞直到有消息或 ctx 取消。真正进入阻塞前调 onWait，唤醒后调 onWake。
+//
+// 在途消息（12-16 修，E4 场景一）：Agent 再次调 Recv，说明它处理完了上一次
+// 取走的消息，这时结算掉它的在途记录；取走后还没再收信就崩溃、被监督者重启，
+// Restart 调 Requeue 把在途消息放回来，新一代进程第一次 Recv 先拿到它。
+// 语义是「至少一次」：处理到一半崩溃的那条会被重新处理一遍。
 func (b *MemBus) Recv(ctx context.Context, agent string) (Message, error) {
 	box := b.mailbox(agent)
+	b.mu.Lock()
+	delete(b.inflight, agent) // 上一条已处理完
+	if q := b.redo[agent]; len(q) > 0 {
+		m := q[0]
+		if len(q) == 1 {
+			delete(b.redo, agent)
+		} else {
+			b.redo[agent] = q[1:]
+		}
+		b.inflight[agent] = append(b.inflight[agent], m)
+		b.mu.Unlock()
+		return m, nil
+	}
+	b.mu.Unlock()
 	// 已有消息则直接取，不进入 WAITING。
 	select {
 	case m := <-box:
-		b.delivered(m)
-		return m, nil
+		return b.take(ctx, agent, m)
 	default:
 	}
 	if b.beginWait != nil {
@@ -146,14 +173,46 @@ func (b *MemBus) Recv(ctx context.Context, agent string) (Message, error) {
 		if b.onWake != nil {
 			b.onWake(agent)
 		}
-		b.delivered(m)
-		return m, nil
+		return b.take(ctx, agent, m)
 	case <-ctx.Done():
 		if b.onWake != nil {
 			b.onWake(agent)
 		}
 		return Message{}, ctx.Err()
 	}
+}
+
+// take 记下取走的消息。调用方已经走了（ctx 取消，例如 Agent 进程在长轮询中
+// 被杀、连接断开）时不交出去，放回 redo 队首，免得消息写进一个死连接。
+func (b *MemBus) take(ctx context.Context, agent string, m Message) (Message, error) {
+	b.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		b.redo[agent] = append([]Message{m}, b.redo[agent]...)
+		b.mu.Unlock()
+		return Message{}, err
+	}
+	b.inflight[agent] = append(b.inflight[agent], m)
+	b.mu.Unlock()
+	b.delivered(m)
+	return m, nil
+}
+
+// Requeue 把 Agent 取走但没处理完的消息放回去，下次 Recv 最先拿到，返回放回的条数。
+// 生命周期在重启 Agent（监督者重启崩溃、OOM、挂死的 Agent，或 rest_for_one 连带
+// 重启的兄弟）、新进程起来之前调用。
+//
+// 局限：在途记录只在内存里，tianshud 自己重启后不再有；同一个 Agent 并发收信时，
+// 任一次 Recv 都会结算全部在途消息（SDK 和三个场景都是单线程收信）。
+func (b *MemBus) Requeue(agent string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.inflight[agent]
+	delete(b.inflight, agent)
+	if len(q) == 0 {
+		return 0
+	}
+	b.redo[agent] = append(q, b.redo[agent]...)
+	return len(q)
 }
 
 func (b *MemBus) delivered(m Message) {

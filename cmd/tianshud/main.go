@@ -249,6 +249,12 @@ func runContext(parent context.Context, cfgPath string, inputs []string) error {
 	if err != nil {
 		return fmt.Errorf("bus: %w", err)
 	}
+	// 监督者重启 Agent 时把它在途的消息放回信箱（场景一崩溃后不再丢活）。
+	lc.OnRestart = func(id string) {
+		if n := mb.Requeue(id); n > 0 {
+			slog.Info("重启前放回在途消息", "agent", id, "n", n)
+		}
+	}
 	srv := api.NewServerWithDeps(lc, sc, st, mb)
 	srv.Events = obs.NewHub()
 	toolService, closeTools, err := openTools(cfg, st, inputs, srv.Events)
