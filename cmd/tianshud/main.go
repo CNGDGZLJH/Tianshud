@@ -101,6 +101,9 @@ func runContext(parent context.Context, cfgPath string, inputs []string) error {
 		return err
 	}
 	_ = supervisor.New(lc, st, 3, time.Minute) // 钩子已接管 lc.OnFailed
+	if cfg.HangTimeoutS > 0 {
+		lc.SetHangTimeout(time.Duration(cfg.HangTimeoutS) * time.Second)
+	}
 
 	capR, err := admissionCapacity(cfg.Capacity)
 	if err != nil {

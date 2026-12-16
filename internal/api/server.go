@@ -92,7 +92,18 @@ func NewServerWithDeps(lc *lifecycle.Manager, sc *sched.Sched, st *store.Store, 
 }
 
 // Handler 返回带鉴权中间件的处理器（测试与 Serve 都用它）。
-func (s *Server) Handler() http.Handler { return s.auth(s.mux) }
+func (s *Server) Handler() http.Handler { return s.auth(s.track(s.mux)) }
+
+// track 把每个来自 Agent 进程的请求报给生命周期，供无进展挂死检测用
+// （请求进行中不算挂死，开始和结束算一次进展）。
+func (s *Server) track(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := r.Context().Value(peerKey{}).(peer); ok && p.group != "" && s.LC != nil {
+			defer s.LC.BeginRequest(p.group)()
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // ServeHTTP 实现 http.Handler。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
