@@ -1,0 +1,17 @@
+    checkpoint_cost_linux_test.go:146: ext2/ext3 scene-toolz：16 个文件 0.1 MiB；中位 checkpoint 0.9 ms、judge 0.1 ms、restore 0.9 ms、bash 不带/带检查点 2.3/3.3 ms
+    checkpoint_cost_linux_test.go:146: ext2/ext3 100x8KiB：100 个文件 0.8 MiB；中位 checkpoint 2.2 ms、judge 0.1 ms、restore 2.2 ms、bash 不带/带检查点 2.3/4.7 ms
+    checkpoint_cost_linux_test.go:146: ext2/ext3 1000x8KiB：1000 个文件 7.8 MiB；中位 checkpoint 16.9 ms、judge 1.2 ms、restore 16.9 ms、bash 不带/带检查点 2.3/21.2 ms
+    checkpoint_cost_linux_test.go:146: ext2/ext3 10000x4KiB：10000 个文件 39.1 MiB；中位 checkpoint 144.7 ms、judge 11.9 ms、restore 143.8 ms、bash 不带/带检查点 2.5/158.7 ms
+    checkpoint_cost_linux_test.go:146: ext2/ext3 1000x100KiB：1000 个文件 97.7 MiB；中位 checkpoint 37.3 ms、judge 1.2 ms、restore 37.1 ms、bash 不带/带检查点 2.4/41.2 ms
+    checkpoint_cost_linux_test.go:146: ext2/ext3 200x1MiB：200 个文件 200.0 MiB；中位 checkpoint 46.2 ms、judge 0.3 ms、restore 46.3 ms、bash 不带/带检查点 2.3/49.2 ms
+--- PASS: TestCheckpointCost (11.00s)
+PASS
+    checkpoint_cost_linux_test.go:146: tmpfs scene-toolz：16 个文件 0.1 MiB；中位 checkpoint 0.7 ms、judge 0.0 ms、restore 0.7 ms、bash 不带/带检查点 2.2/3.0 ms
+    checkpoint_cost_linux_test.go:146: tmpfs 100x8KiB：100 个文件 0.8 MiB；中位 checkpoint 1.6 ms、judge 0.1 ms、restore 1.6 ms、bash 不带/带检查点 2.2/4.0 ms
+    checkpoint_cost_linux_test.go:146: tmpfs 1000x8KiB：1000 个文件 7.8 MiB；中位 checkpoint 11.7 ms、judge 1.0 ms、restore 11.4 ms、bash 不带/带检查点 2.3/14.8 ms
+    checkpoint_cost_linux_test.go:146: tmpfs 10000x4KiB：10000 个文件 39.1 MiB；中位 checkpoint 85.1 ms、judge 10.3 ms、restore 84.8 ms、bash 不带/带检查点 2.5/99.2 ms
+    checkpoint_cost_linux_test.go:146: tmpfs 1000x100KiB：1000 个文件 97.7 MiB；中位 checkpoint 40.6 ms、judge 0.9 ms、restore 40.0 ms、bash 不带/带检查点 2.4/40.5 ms
+    checkpoint_cost_linux_test.go:146: tmpfs 200x1MiB：200 个文件 200.0 MiB；中位 checkpoint 64.6 ms、judge 0.2 ms、restore 65.1 ms、bash 不带/带检查点 2.4/64.9 ms
+--- PASS: TestCheckpointCost (8.89s)
+PASS
+ALLDONE

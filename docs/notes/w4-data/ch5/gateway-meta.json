@@ -1,0 +1,37 @@
+{
+  "experiment": "ch5-gateway-chaos",
+  "date": "2026-12-16 11:25:27 +0000",
+  "host": "localhost.localdomain",
+  "kernel": "6.6.0-132.0.0.111.oe2403sp3.x86_64",
+  "commit": "",
+  "gateway": {
+    "retries": 3,
+    "backoff_s": [
+      0.5,
+      1,
+      2
+    ],
+    "breaker_s": 30
+  },
+  "steady": {
+    "rates": [
+      0.0,
+      0.1,
+      0.3,
+      0.5
+    ],
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "calls_per_run": 60,
+    "interval_s": 1.0
+  },
+  "timeline": {
+    "schedule": "0-20s 0%，20-60s 100%，60s 后 0%",
+    "duration_s": 110,
+    "interval_s": 1.0
+  },
+  "mock": "tools/mock_llm.py --no-delay（503 注入按 --seed 抽样）"
+}
