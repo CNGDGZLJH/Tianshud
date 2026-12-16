@@ -1,7 +1,7 @@
 """答辩 PPT 用的图：python docs/slides/make_figs.py（在仓库根目录运行）。
 
 数字的出处写在每个函数的注释里，和 docs/design-ch10-evaluation.md 一致：
-能从仓库里的 CSV 读的就读 CSV（E1、E3、E8），只在章节表格里有的直接抄表并注明表号。
+能从仓库里的 CSV 读的就读 CSV（E1、E3、E5、E7、E8），只在章节表格里有的直接抄表并注明表号。
 输出到 docs/slides/figs/，PNG，200 dpi。
 """
 
@@ -192,33 +192,40 @@ def fig_e2() -> None:
 
 # ---------------------------------------------------------------- E3
 def fig_e3() -> None:
-    """E3：docs/notes/2026-12-04-E3沙箱/e3.csv（12.04，openEuler 24.03 虚拟机，嵌套 KVM）。
+    """E3 正式：docs/notes/w4-data/E3-raw.csv（12.16，openEuler 24.03 SP3 虚拟机，嵌套 KVM，每档 100 次）。
 
-    各档先按种子取值，再求均值，和记录里的表一致（L1 1.69、L3 快照 25.7、冷启动 882）。
+    取启动延迟的中位数，和表 10.4 一致（0.48、1.71、133.4、25.8、879.4 ms）。
     """
-    rows = read_csv(NOTES / "2026-12-04-E3沙箱" / "e3.csv")
-    order = [("L0-host", "不进沙箱"), ("L1", "L1 bubblewrap"), ("L3-snapshot", "L3 快照恢复"), ("L3-cold", "L3 冷启动")]
-    names = {"L0-host": "L0-host", "L1": "L1", "L3-snapshot": "L3-restore", "L3-cold": "L3-cold"}
-    means = []
+    rows = read_csv(NOTES / "w4-data" / "E3-raw.csv")
+    order = [
+        ("L0-host", "不进沙箱"),
+        ("L1", "L1 bubblewrap"),
+        ("L3-restore", "L3 快照恢复"),
+        ("Docker", "Docker 冷启动"),
+        ("L3-cold", "L3 冷启动"),
+    ]
+    meds = []
     for key, _ in order:
-        vals = [float(r["start_latency_ms"]) for r in rows if r["config"] == names[key]]
-        means.append(statistics.mean(vals))
+        metric = "ready_ms" if key.startswith("L3") else "start_latency_ms"  # L3 只算到 tsagent 应答
+        vals = [float(r["value"]) for r in rows if r["config"] == key and r["metric"] == metric]
+        assert len(vals) == 100, (key, len(vals))
+        meds.append(statistics.median(vals))
 
     fig, ax = plt.subplots(figsize=(7.2, 4.6))
     y = list(range(len(order)))[::-1]
-    colors = [GREY_LIGHT, GREY, PRIMARY, GREY_DARK]
-    ax.barh(y, means, color=colors, height=0.55)
+    colors = [GREY_LIGHT, GREY, PRIMARY, GREY, GREY_DARK]
+    ax.barh(y, meds, color=colors, height=0.55)
     ax.set_xscale("log")
     ax.set_xlim(0.1, 4000)
-    for yi, m in zip(y, means, strict=False):
+    for yi, m in zip(y, meds, strict=False):
         ax.text(m * 1.15, yi, f"{m:.3g} ms", va="center", fontsize=12, color=TEXT)
     ax.set_yticks(y, [n for _, n in order])
-    ax.set_xlabel("启动延迟（毫秒，对数轴）")
+    ax.set_xlabel("启动延迟（毫秒，中位数，对数轴）")
     ax.set_title("沙箱启动延迟", loc="left")
     fig.text(
         0.01,
         -0.06,
-        "E3 预跑：openEuler 24.03 虚拟机（嵌套 KVM），各 5 个种子均值（docs/notes/2026-12-04-E3沙箱.md）",
+        "E3：openEuler 24.03 SP3 虚拟机（嵌套 KVM），每档 5 轮 × 20 次（表 10.4，docs/notes/2026-12-16-E3正式.md）",
         fontsize=9.5,
         color=GREY_DARK,
     )
@@ -229,11 +236,27 @@ def fig_e3() -> None:
 
 # ---------------------------------------------------------------- E5
 def fig_e5() -> None:
-    """E5（表 10.4，12.10 预跑，真 tianshud + 模拟服务）：中位数，误差线是最小到最大。"""
-    data = [
-        ("场景二\n并行数据分析", (7860, 7564, 10278), (780, 740, 1098)),
-        ("场景一\n多 Agent 修 bug", (2884, 2715, 4986), (832, 813, 1568)),
-    ]
+    """E5 正式：docs/notes/w4-data/E5.csv（12.16，真 tianshud + 模拟服务，100 次）。
+
+    剧本固定，同一任务 5 个种子相同；柱高是 5 个任务的中位数，误差线是最小到最大（表 10.6）。
+    """
+    rows = read_csv(NOTES / "w4-data" / "E5.csv")
+
+    def per_task(cfg, scen):
+        by = {}
+        for r in rows:
+            if r["config"] == cfg and r["scenario"] == scen:
+                by.setdefault(r["task"], set()).add(int(r["msg_bytes"]))
+        assert all(len(v) == 1 for v in by.values()) and len(by) == 5, (cfg, scen, by)
+        vals = sorted(v.pop() for v in by.values())
+        return (statistics.median(vals), vals[0], vals[-1]), vals
+
+    ts_cfg = next(c for c in {r["config"] for r in rows} if c != "B0")
+    data = []
+    for name, scen in (("场景二\n并行数据分析", "data"), ("场景一\n多 Agent 修 bug", "swe")):
+        b0, _ = per_task("B0", scen)
+        ts, _ = per_task(ts_cfg, scen)
+        data.append((name, b0, ts))
     fig, ax = plt.subplots(figsize=(7.2, 3.9))
     w = 0.36
     for i, (_name, b0, ts) in enumerate(data):
@@ -247,7 +270,7 @@ def fig_e5() -> None:
                 yerr=[[m - lo], [hi - m]],
                 error_kw={"ecolor": GREY_DARK, "capsize": 4, "lw": 1},
             )
-            ax.text(i + dx, hi + 200, f"{m:,}", ha="center", fontsize=12, color=TEXT)
+            ax.text(i + dx, hi + 200, f"{m:,.0f}", ha="center", fontsize=12, color=TEXT)
         ax.text(
             i,
             max(b0[2], ts[2]) + 1500,
@@ -265,7 +288,7 @@ def fig_e5() -> None:
     fig.text(
         0.01,
         -0.05,
-        "E5 预跑（12.10）：各 5 个任务 × 2 个种子，误差线为最小到最大（表 10.4）",
+        "E5：各 5 个任务 × 5 个种子，柱高为任务中位数，误差线为最小到最大（表 10.6）",
         fontsize=9.5,
         color=GREY_DARK,
     )
@@ -276,18 +299,29 @@ def fig_e5() -> None:
 
 # ---------------------------------------------------------------- E7、E8（备用页）
 def fig_e7() -> None:
-    """E7（10.10 节，12.10 预跑，openEuler 24.03 虚拟机，每档 5 次 × 5000 次请求的中位数）。"""
+    """E7 正式：docs/notes/w4-data/E7-noop.csv（12.16，openEuler 24.03 SP3 虚拟机，独占，5 轮 × 5000 次）。
+
+    每个统计量取 5 轮的中位数，和表 10.8、E7 正式报告一致（均值 83.4 对 89.8 μs）。
+    """
+    rows = read_csv(NOTES / "w4-data" / "E7-noop.csv")
+    cols = [("均值", "latency_us"), ("p50", "latency_us_p50"), ("p99", "latency_us_p99")]
+
+    def med(cfg, col):
+        vals = [float(r[col]) for r in rows if r["config"] == cfg]
+        assert len(vals) == 5, (cfg, len(vals))
+        return round(statistics.median(vals), 1)
+
+    ts_cfg = next(c for c in {r["config"] for r in rows} if c != "baseline")
+    base = [med("baseline", c) for _, c in cols]
+    ts = [med(ts_cfg, c) for _, c in cols]
     fig, ax = plt.subplots(figsize=(6.2, 3.6))
-    stats = ["均值", "p50", "p99"]
-    base = [79.9, 75.4, 114.7]
-    ts = [94.3, 87.9, 149.9]
     w = 0.36
     x = range(3)
     b1 = ax.bar([i - w / 2 for i in x], base, w, color=GREY, label="最小 Go 服务（对照）")
     b2 = ax.bar([i + w / 2 for i in x], ts, w, color=PRIMARY, label="tianshud")
     label_bars(ax, b1, "{:g}", size=11)
     label_bars(ax, b2, "{:g}", size=11)
-    ax.set_xticks(list(x), stats)
+    ax.set_xticks(list(x), [n for n, _ in cols])
     ax.set_ylabel("微秒")
     ax.set_ylim(0, 190)
     ax.legend(frameon=False, loc="upper left", fontsize=11)
@@ -295,7 +329,7 @@ def fig_e7() -> None:
     fig.text(
         0.01,
         -0.05,
-        "E7 预跑：openEuler 24.03 虚拟机，5 次 × 5000 次请求取中位（10.10 节）",
+        "E7：openEuler 24.03 SP3 虚拟机，独占测量，5 轮 × 5000 次取中位（表 10.8）",
         fontsize=9.5,
         color=GREY_DARK,
     )
