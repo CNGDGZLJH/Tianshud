@@ -202,6 +202,14 @@ class LLM:
                     data = json.loads(resp.read())
             except urllib.error.HTTPError as e:
                 raise RuntimeError(f"模型后端 {self.backend.name} 返回 {e.code}：{e.read()[:300]!r}") from e
+            except OSError as e:
+                # 连不上、等回复时读超时（URLError、TimeoutError 都是 OSError）。12.16 补审时发现：原来这里不接，
+                # 任务在等模型回复时到点，整个脚本崩掉、不出 CSV 行，bench/run.py 记成 status=error、出图时排除，
+                # 等于把 B0 的超时从成功率的分母里拿掉了；天枢到点是杀掉 Agent 树、记一行 success=0。
+                # 现在到点算 DeadlineError，其余算 RuntimeError，swe.py、data.py 照常跑隐藏测试、出一行。
+                if self.deadline is not None and time.monotonic() >= self.deadline:
+                    raise DeadlineError("任务时间已用完（等模型回复时到点）") from e
+                raise RuntimeError(f"模型后端 {self.backend.name} 连接出错：{e}") from e
             ms = (time.monotonic() - t0) * 1000
         self.usage.add(agent, data.get("usage") or {}, ms)
         m = data["choices"][0]["message"]

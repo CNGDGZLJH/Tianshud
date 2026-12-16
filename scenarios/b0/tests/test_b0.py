@@ -356,3 +356,37 @@ def test_extra_body_turns_off_thinking(tmp_path):
     with pytest.raises(ValueError, match="model"):
         Backend.from_config("x", cfg)
     assert drop_think("<think>没写完") == "<think>没写完"
+
+
+def test_backend_timeout_is_deadline_not_crash(tmp_path):
+    """12.16 补审：等模型回复时任务到点，要报 DeadlineError（swe.py、data.py 接住、记 success=0），
+    不能漏出 TimeoutError 让脚本崩掉、不出 CSV 行（bench/run.py 会把它当 error 排除出成功率）。"""
+    import socket
+    import time
+
+    from b0.llm import DeadlineError
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)  # 接受连接但一直不回
+    try:
+        url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1"
+        llm = LLM(Backend("m", url, "mock"), deadline=time.monotonic() + 0.5)
+        with pytest.raises(DeadlineError):
+            llm.chat("t-1", [{"role": "user", "content": "hi"}], [])
+    finally:
+        srv.close()
+
+
+def test_backend_unreachable_still_gives_a_row(tmp_path):
+    """后端连不上：B0 场景一照样出一行 success=0，不崩。"""
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()  # 这个端口没人听
+    row = b0swe.run(
+        b0swe.parse(["--task", "toolz-001", "--base-url", f"http://127.0.0.1:{port}/v1", "--workroot", str(tmp_path)])
+    )
+    assert row["success"] == 0
