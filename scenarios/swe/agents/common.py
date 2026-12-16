@@ -23,9 +23,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sdk" / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # scenarios/，msgcount 在这里
 
-from msgcount import measure  # noqa: E402
-
 import faults  # noqa: E402  实验 E4 的故障注入，平时不起作用
+from msgcount import measure  # noqa: E402
 
 import tianshu  # noqa: E402
 from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
