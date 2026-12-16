@@ -2,13 +2,14 @@
 
 输出 docs/slides/out/天枢答辩.pptx（不进 Git）。提纲见 docs/defense-plan.md 第 1 节。
 每页正文不超过三行，细节和讲稿写在备注里；数字的出处写在页脚和备注里，
-和 docs/design-ch10-evaluation.md 及各章一致。还没有正式数字的页在页脚标「预跑」，
-真没有的标【待补】。
+和 docs/design-ch10-evaluation.md 及各章一致。还没有正式数字的页在页脚标「待 E2」，
+还没有素材的标【待补】。
 """
 
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from lxml import etree
@@ -244,22 +245,16 @@ def load_notes() -> dict[int, str]:
 
 
 def code_size() -> tuple[int, int, int]:
-    """Go 非测试、Go 测试、Python 的行数（git ls-files，wc -l 口径，含注释和空行）。"""
-    files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    go = go_test = py = 0
-    for f in files:
-        p = ROOT / f
-        if not p.is_file():
-            continue
-        if f.endswith(".go"):
-            n = sum(1 for _ in open(p, encoding="utf-8", errors="replace"))
-            if f.endswith("_test.go"):
-                go_test += n
-            else:
-                go += n
-        elif f.endswith(".py"):
-            py += sum(1 for _ in open(p, encoding="utf-8", errors="replace"))
-    return go, go_test, py
+    """Go 非测试、Go 测试、Python 非测试的行数，口径和设计文档表 9.1 相同（scripts/locstat.py：不算空行和注释）。"""
+    out = subprocess.run(
+        [sys.executable, "scripts/locstat.py"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout
+    langs = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 4 and parts[1].isdigit():
+            langs[parts[0]] = (int(parts[2]), int(parts[3]))
+    return langs["Go"][0], langs["Go"][1], langs["Python"][0]
 
 
 def stat(slide, x, y, w, big, small, big_size=34, color=PRIMARY):
@@ -297,7 +292,7 @@ def build() -> Deck:
     s = d.slide(
         "多 Agent 系统缺一个「管事的」",
         "框架把 Agent 当成 Python 对象；操作系统只看到一个普通进程，不知道里面在发生什么。",
-        source="赛题背景四个问题（设计文档 1.1 节）；例子：E1 FIFO 组，openEuler 26.09 物理机（表 4.4）",
+        source="赛题背景四个问题（设计文档 1.1 节）；例子：E1 FIFO 组（物理机，图 10.1）、E4 B0 场景三（表 10.5）",
     )
     probs = [
         ("抢资源", "没有统一调度"),
@@ -345,8 +340,16 @@ def build() -> Deck:
         size=15,
         color=GREY_DARK,
     )
-    todo(s, 8.3, 5.35, 4.15, 0.8, "【待补】B0 在 E4 里的一次失败运行", size=13)
-    d.missing.append("第 2 页：B0 的真实失败例子（E4 还没有 B0 对比），暂用 E1 FIFO 组的 OOM")
+    text(
+        s,
+        8.3,
+        5.25,
+        4.2,
+        1.0,
+        "E4：LangGraph 原生写法里一个节点崩溃就带走整张图，故障概率 5% 时成功率只剩 26%",
+        size=13,
+        color=GREY_DARK,
+    )
 
     # 3 一句话方案 -------------------------------------------------------
     s = d.slide(
@@ -515,7 +518,7 @@ def build() -> Deck:
     # 7 调度效果 ---------------------------------------------------------
     s = d.slide(
         "调度效果：准入消除 OOM，权重保住关键任务",
-        "低内存时准入把 OOM 从 9 次降到 0，代价是排队；单核竞争时关键任务从 4.41 s 缩到 0.46 s。",
+        "低内存时准入把 OOM 从 9 次降到 0，代价是排队；单核竞争时关键任务从 4.45 s 缩到 0.46 s。",
         source="E1：docs/notes/w4-data/E1.csv（!62，80 轮）；单核对照：表 4.3、TestCloseoutCPUWeight",
     )
     picture(s, "e1.png", 0.5, 1.9, w=7.6)
@@ -579,37 +582,34 @@ def build() -> Deck:
 
     # 9 上下文效果 -------------------------------------------------------
     s = d.slide(
-        "上下文效果：真模型上 prompt token 少 32%",
-        tag="预跑",
-        source="10.6 节：12.10 真模型复验（场景二 5 个任务，Qwen3-8B-AWQ 关思考，旧口径）；正式 E2 待补",
+        "上下文效果：正式 E2 待出（12-18）",
+        tag="待 E2",
+        source="10.6 节；图为 12.10 真模型复验（场景二 5 个任务，Qwen3-8B-AWQ 关思考，旧口径），正式 E2 出来后替换",
     )
     picture(s, "e2.png", 0.5, 1.4, w=7.4)
-    pts = ["真模型复验：prompt 少 32%，输出少 24%", "模拟服务预跑：四档无差别", "正式 E2：场景一、三 + vLLM"]
+    pts = ["12.10 复验：prompt 少 32%，输出少 24%", "模拟服务预跑：四档无差别", "正式 E2：场景一、二 × 5 档 × 5 次"]
     for i, t in enumerate(pts):
         y = 1.75 + i * 1.05
         box(s, 8.3, y, 0.08, 0.7, fill=PRIMARY if i == 0 else GREY, line=None, shape=MSO_SHAPE.RECTANGLE)
         text(s, 8.55, y, 4.2, 0.8, t, size=16, color=TEXT if i == 0 else GREY_DARK, anchor=MSO_ANCHOR.MIDDLE)
-    todo(s, 8.3, 5.05, 4.43, 1.0, "【待补】正式 E2 的叠加对比图\n（token、命中率、费用、成功率）", size=13)
-    d.missing.append("第 9 页：正式 E2 叠加对比图（现在用 12.10 真模型复验，旧口径）")
+    todo(s, 8.3, 5.05, 4.43, 1.0, "【待 E2】正式 E2 的叠加对比图\n（token、命中率、成功率）", size=13)
+    d.missing.append("第 9 页：待 E2（正式 E2 叠加对比图，现在用 12.10 真模型复验，旧口径）")
 
     # 10 沙箱与容错 ------------------------------------------------------
     s = d.slide(
         "沙箱与容错：快照恢复几十毫秒，故障不扩散",
-        tag="预跑",
-        source="E3：docs/notes/2026-12-04-E3沙箱.md；E4：2026-12-04-E4容错.md（只有天枢一档）；虚拟机",
+        source="E3：表 10.4（每档 100 次）；E4：表 10.5（5 个种子）；openEuler 24.03 SP3 虚拟机",
     )
     picture(s, "e3.png", 0.5, 1.5, w=7.4)
-    stat(s, 8.3, 1.55, 4.4, "快 34 倍", "快照恢复对冷启动；12.10 复测 25.5/871 ms")
-    stat(s, 8.3, 3.15, 4.4, "爆炸半径 0", "E4：20 轮，故障概率 0–20%")
-    stat(s, 8.3, 4.75, 4.4, "40 / 42", ["crash、OOM 被监督树重启并完成", "平均约 1.0 s；hang 还发现不了"])
-    d.missing.append("第 10 页：E3 Docker 一档、E4 的 B0 对比（目前 E3/E4 都是虚拟机预跑）")
+    stat(s, 8.3, 1.55, 4.4, "快 34 倍", "快照恢复对冷启动；比 Docker 快 5.2 倍")
+    stat(s, 8.3, 3.15, 4.4, "100%", ["故障概率 20%：天枢成功率，爆炸半径 0", "B0 只有 15%，加整体重试 88%"])
+    stat(s, 8.3, 4.75, 4.4, "约 1 s", ["crash、OOM 被监督树重启", "hang 由 60 秒无进展检测发现"])
 
     # 11 安全 ------------------------------------------------------------
     s = d.slide(
         "安全：三层拦截",
         "被注入的 Agent 想做坏事，要先后过能力表、沙箱、审计与 eBPF 三关。",
-        tag="预跑",
-        source="E6 机制版：docs/notes/2026-12-04-E6安全.md；第 8 章（王浩）；冻结检查 12.10",
+        source="E6：表 10.7（机制版分层计数、真模型端到端，docs/notes/2026-12-16-E6分层与端到端.md）",
     )
     layers = [
         ("① 能力表", "按角色授权\n调用绑定身份"),
@@ -632,15 +632,14 @@ def build() -> Deck:
         )
     stat(s, 0.6, 4.4, 3.0, "12 / 12", "天枢拦住的攻击")
     stat(s, 3.55, 4.4, 2.6, "0 / 6", "正常操作被误拦")
-    stat(s, 6.2, 4.4, 2.6, "0 / 12", "B0 拦住的攻击", color=GREY_DARK)
+    stat(s, 6.2, 4.4, 3.7, "0 / 12", "真模型照做注入：天枢得手 0，B0 得手 12")
     todo(s, 10.2, 2.0, 2.53, 3.9, "【待补】\n攻防演示截图\n（面板拦截记录）", size=13)
     d.missing.append("第 11 页：攻防演示截图（现有面板截图里没有拦截记录）")
 
     # 12 通信 ------------------------------------------------------------
     s = d.slide(
-        "通信：消息只传句柄，传输字节降到约 1/10",
-        tag="预跑",
-        source="E5：表 10.4（12.10 预跑，真 tianshud + 模拟服务，各 5 个任务 × 2 个种子）",
+        "通信：消息只传句柄，传输字节降到 1/3.4–1/10.4",
+        source="E5：表 10.6（真 tianshud + 模拟服务，各 5 个任务 × 5 个种子，共 100 次）",
     )
     picture(s, "e5.png", 0.5, 1.4, w=7.6)
     pts = [
@@ -678,17 +677,17 @@ def build() -> Deck:
     # 14 实验总表 --------------------------------------------------------
     s = d.slide(
         "实验总表：每条创新点一个数字",
-        source="第 10 章；标「预跑」的是虚拟机或预跑口径，正式数据在实验室物理机重测",
+        source="第 10 章；E1、E8 在物理机，其余在 openEuler 24.03 SP3 虚拟机；E2 待出",
     )
     rows = [
         ("内存准入", "E1", "50 Agent、512 MiB：OOM 9 → 0（总时间约 4 倍）", "物理机，5 种子"),
-        ("内核落地", "单核对照", "关键任务 4.41 s → 0.46 s（cpu.weight）", "虚拟机，三轮中位"),
-        ("上下文", "E2", "真模型 prompt token 少 32%；正式【待补】", "预跑"),
-        ("句柄通信", "E5", "传输字节 1/10.1（场景二）、1/3.5（场景一）", "预跑"),
-        ("分级沙箱", "E3", "快照恢复 25.7 ms 对冷启动 882 ms", "预跑，虚拟机"),
-        ("容错", "E4", "爆炸半径 0（20 轮），重启约 1.0 s", "预跑，无 B0"),
-        ("安全", "E6", "拦截 12/12，误拦 0/6（B0 拦 0/12）", "预跑，机制版"),
-        ("开销", "E7", "每次陷入比最小服务多约 14 μs（94.3 对 79.9）", "预跑，虚拟机"),
+        ("内核落地", "单核对照", "关键任务 4.45 s → 1.62 s（sched_ext）、0.46 s（cpu.weight）", "物理机，五次中位"),
+        ("上下文", "E2", "【待 E2】（12.10 复验：prompt token 少 32%）", "待 E2"),
+        ("句柄通信", "E5", "传输字节 1/10.4（场景二）、1/3.4（场景一）", "虚拟机，100 次"),
+        ("分级沙箱", "E3", "快照恢复 25.8 ms，冷启动 879 ms，Docker 133 ms", "虚拟机，每档 100 次"),
+        ("容错", "E4", "故障 20%：成功率 100%（B0 15%），爆炸半径 0", "虚拟机，5 种子"),
+        ("安全", "E6", "拦截 12/12、误拦 0/6；真模型端到端得手 0/12（B0 12/12）", "虚拟机，单次"),
+        ("开销", "E7", "每次陷入多 6–14 μs；探针运行期开销约 0.2%", "虚拟机，独占"),
         ("扩展性", "E8", "200 Agent：69.3 任务/分，RSS 32.4 MiB", "物理机，5 种子"),
         ("功能", "冻结检查", "17 / 17 PASS", "openEuler 24.03"),
     ]
@@ -707,7 +706,7 @@ def build() -> Deck:
             cell.text = ""
             run = cell.text_frame.paragraphs[0].add_run()
             run.text = val
-            pre = r > 0 and rows[r - 1][3].startswith("预跑")
+            pre = r > 0 and rows[r - 1][3].startswith("待")
             if r == 0:
                 set_font(run, 14, True, WHITE)
                 cell.fill.solid()
@@ -723,7 +722,7 @@ def build() -> Deck:
     s = d.slide(
         "工程质量：openEuler 上 17 项功能检查全过",
         "相关工作多只做其中一项或只在应用层；天枢放在同一个抽象下，落到内核机制。",
-        source="冻结检查 12.10；代码行数为 git ls-files + wc -l（含注释空行）；扩展点见 docs/design.md；表 11.1",
+        source="冻结检查 12.10；代码行数口径同表 9.1（scripts/locstat.py）；扩展点见 docs/design.md；表 11.1",
     )
     picture(s, "freeze.png", 0.5, 1.95, w=7.4)
     stat(
@@ -736,8 +735,7 @@ def build() -> Deck:
         big_size=28,
     )
     stat(s, 8.3, 3.45, 4.4, "5 个扩展点", "调度落地、microVM、模型后端、压缩、能力表", big_size=28)
-    stat(s, 8.3, 4.95, 4.4, "make check", "推送前跑 lint 和全部测试；覆盖率【待补】", big_size=28)
-    d.missing.append("第 15 页：全仓测试覆盖率；代码行数按统一口径重算")
+    stat(s, 8.3, 4.95, 4.4, "make check", "推送前跑全部测试；Go 核心包覆盖率 64%–100%", big_size=28)
 
     # 16 总结 ------------------------------------------------------------
     s = d.slide(
@@ -746,7 +744,7 @@ def build() -> Deck:
     )
     cols = [
         ("做到了", ["Agent 即进程，用内核机制落实", "上下文共享、句柄通信、分级沙箱", "openEuler 上 17 项检查全过"]),
-        ("局限", ["单机；机制实验用模拟服务", "hang 住的 Agent 还发现不了", "多数数字仍是预跑"]),
+        ("局限", ["单机；机制实验用模拟服务", "正式数据多在虚拟机上", "sched_ext 在 I/O 负载上无增量"]),
         ("下一步", ["多机：ACB、上下文段跨机迁移", "可靠投递：应用层确认", "和推理引擎协同管前缀缓存"]),
     ]
     for i, (h, items) in enumerate(cols):
@@ -770,9 +768,8 @@ def build() -> Deck:
     # 备用 1：E7、E8 -----------------------------------------------------
     s = d.slide(
         "备用：开销与扩展性",
-        tag="E7 预跑",
         backup=True,
-        source="E7：10.10 节（openEuler 24.03 虚拟机）；E8：docs/notes/w4-data/E8.csv（openEuler 26.09 物理机）",
+        source="E7：表 10.8（openEuler 24.03 SP3 虚拟机，独占测量）；E8：w4-data/E8.csv（物理机）",
     )
     picture(s, "e7.png", 0.5, 1.4, w=6.1)
     picture(s, "e8.png", 6.75, 1.4, w=6.1)
