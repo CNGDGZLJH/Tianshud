@@ -15,15 +15,17 @@ const DefaultSocket = "/run/tianshu/tianshud.sock"
 
 // Config 是 tianshud 的全部配置。
 type Config struct {
-	M1WorkRoot  string            `yaml:"m1_workroot"`
-	Socket      string            `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
-	DataDir     string            `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
-	PoliciesDir string            `yaml:"policies_dir"` // 能力表目录
-	Enforcer    string            `yaml:"enforcer"`     // noop、cgroup、sched_ext
-	Gateway     GatewayConfig     `yaml:"gateway"`
-	Context     ContextConfig     `yaml:"context"`
-	Experiment  *ExperimentConfig `yaml:"experiment"`
-	Capacity    CapacityConfig    `yaml:"capacity"`
+	M1WorkRoot  string `yaml:"m1_workroot"`
+	Socket      string `yaml:"socket"`       // Unix socket 路径；环境变量 TIANSHU_SOCK 优先
+	DataDir     string `yaml:"data_dir"`     // SQLite、blobs/ 等数据放在这里
+	PoliciesDir string `yaml:"policies_dir"` // 能力表目录
+	Enforcer    string `yaml:"enforcer"`     // noop、cgroup、sched_ext
+	// HangTimeoutS：Agent 活着但这么多秒既不调接口也不用 CPU，就按挂死交监督者重启；0 关闭（12-16 补）
+	HangTimeoutS int               `yaml:"hang_timeout_s"`
+	Gateway      GatewayConfig     `yaml:"gateway"`
+	Context      ContextConfig     `yaml:"context"`
+	Experiment   *ExperimentConfig `yaml:"experiment"`
+	Capacity     CapacityConfig    `yaml:"capacity"`
 	// TaintApproval 打开后，Agent 视图里有不可信段（工具输出、外部内容）时，能力表 taint.approve_if_tainted
 	// 里的工具一律拒绝，等人工审批（8.4 节）。审批入口还没做，这一版是「有污点就拒绝」，默认关。
 	TaintApproval bool     `yaml:"taint_approval"`

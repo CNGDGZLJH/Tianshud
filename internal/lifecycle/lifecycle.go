@@ -47,6 +47,12 @@ type Manager struct {
 	// 之间有一小段窗口，采样协程看到 frozen=1 不能误判成外部挂死。
 	suspending map[string]bool
 
+	// 无进展的挂死检测（12-16 补）：进程活着、没被冻结，但既不调接口也不用 CPU。
+	// hangAfter 为 0 时关闭（tianshud 按配置 hang_timeout_s 打开）。
+	hangAfter time.Duration
+	active    map[string]int      // 正在处理的、这个 Agent 发来的接口请求数
+	progress  map[string]progress // 最近一次有进展的时刻和那时的 CPU 用量
+
 	// OnFailed 是 supervisor 钩子（非零退出时异步调用）。
 	OnFailed func(id, reason string)
 	// OnRestart 在 Restart 起新一代进程之前同步调用（不持锁）。tianshud 用它
@@ -67,7 +73,81 @@ func NewManager(st *store.Store, cg *cgroup.Manager) *Manager {
 		recvWaits:  map[string]*recvWait{},
 		waiters:    map[string]map[chan struct{}]bool{},
 		suspending: map[string]bool{},
+		active:     map[string]int{},
+		progress:   map[string]progress{},
 	}
+}
+
+// progress 是挂死检测的参照点：at 之后 CPU 用量没涨过 stallCPUUsec、
+// 也没有接口请求，就算没有进展。
+type progress struct {
+	at  time.Time
+	cpu int64
+}
+
+// stallCPUUsec：两次进展之间 CPU 用量涨不到这么多（50 ms）算没在算东西。
+// 睡着的 Python 进程几乎不用 CPU；在真干活的 Agent 一秒就能超过。
+const stallCPUUsec = 50_000
+
+// SetHangTimeout 打开无进展挂死检测：READY/THINKING/ACTING 的 Agent 没有在途的
+// 接口请求、超过 d 没发过请求、CPU 用量也没涨，就按 FAILED(hang) 交监督者重启。
+// d<=0 关闭。
+func (m *Manager) SetHangTimeout(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hangAfter = max(d, 0)
+}
+
+// BeginRequest 记下一个 Agent 发来的接口请求开始（group 是对端进程所在的 cgroup
+// 路径），返回请求结束时调用的函数。请求进行中（等模型、等工具、长轮询收信）
+// 不算挂死；开始和结束都算一次进展。不属于任何 Agent 的调用方返回空操作。
+func (m *Manager) BeginRequest(group string) func() {
+	id, ok := strings.CutPrefix(group, m.cg.Root+"/")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		return func() {}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.acbs[id]; !ok {
+		return func() {}
+	}
+	m.active[id]++
+	m.touchLocked(id)
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.active[id] > 0 {
+			m.active[id]--
+		}
+		m.touchLocked(id)
+	}
+}
+
+// touchLocked 把进展时刻挪到现在，CPU 参照值不变。
+func (m *Manager) touchLocked(id string) {
+	p := m.progress[id]
+	p.at = time.Now()
+	m.progress[id] = p
+}
+
+// stalledLocked 判断 Agent 是否「活着但没进展」，并顺手推进参照点。
+func (m *Manager) stalledLocked(a *acb.ACB, cpu int64) bool {
+	if m.hangAfter <= 0 || m.active[a.ID] > 0 || m.suspending[a.ID] {
+		return false
+	}
+	if m.cmds[a.ID] == nil && !m.adopted[a.ID] {
+		return false
+	}
+	if a.State != acb.Ready && a.State != acb.Thinking && a.State != acb.Acting {
+		return false
+	}
+	now := time.Now()
+	p, ok := m.progress[a.ID]
+	if !ok || p.at.IsZero() || cpu-p.cpu >= stallCPUUsec || cpu < p.cpu {
+		m.progress[a.ID] = progress{at: now, cpu: cpu}
+		return false
+	}
+	return now.Sub(p.at) >= m.hangAfter
 }
 
 // SetSocket 记录 tianshud 自己监听的 Unix socket。Spawn/Restart 会把它显式
@@ -395,6 +475,7 @@ func (m *Manager) Resume(id string) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.progress, id) // 挂起期间不算无进展
 	return m.transitLocked(m.acbs[id], acb.Ready, "resume")
 }
 
@@ -508,6 +589,7 @@ func (m *Manager) Restart(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.oomBase[id] = base
+	delete(m.progress, id) // 新一代重新计时（新 cgroup 的 CPU 用量也从 0 开始）
 	a.PID = cmd.Process.Pid
 	a.Restarts++
 	m.cmds[id] = cmd
@@ -640,19 +722,26 @@ func (m *Manager) UpdateUsage(id string) {
 	hang := ferr == nil && frozen && !m.suspending[id] &&
 		a.State != acb.Suspended && a.State != acb.Failed &&
 		acb.CanTransit(a.State, acb.Failed)
+	// 没冻结、进程也活着，但长时间既不调接口也不用 CPU（死等、死锁、睡死）。
+	stalled := !hang && ferr == nil && !frozen && len(st.Procs) > 0 &&
+		m.stalledLocked(a, st.CPUUsec) && acb.CanTransit(a.State, acb.Failed)
 	m.mu.Unlock()
 
 	if os.Getenv("TIANSHU_M1_TRACE") == "1" && (frozen || ferr != nil) {
 		fmt.Fprintf(os.Stderr, "%s 采样: id=%s state=%s frozen=%v ferr=%v suspending=%v hang=%v\n", time.Now().Format("15:04:05.000"), id, a.State, frozen, ferr, m.suspending[id], hang)
 	}
-	if !hang {
+	if !hang && !stalled {
 		return
 	}
 	if err := m.Transit(id, acb.Failed, "hang"); err != nil {
 		slog.Warn("lifecycle: 标记挂死失败", "agent", id, "err", err)
 		return
 	}
-	slog.Warn("lifecycle: 检测到 Agent 被冻结（hang），转 FAILED 交监督者", "agent", id)
+	if stalled {
+		slog.Warn("lifecycle: Agent 长时间无进展（hang），转 FAILED 交监督者", "agent", id, "after", m.hangAfter)
+	} else {
+		slog.Warn("lifecycle: 检测到 Agent 被冻结（hang），转 FAILED 交监督者", "agent", id)
+	}
 	if m.OnFailed != nil {
 		fn := m.OnFailed
 		go fn(id, "hang")

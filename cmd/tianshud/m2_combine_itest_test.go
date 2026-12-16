@@ -51,6 +51,12 @@ type m2Daemon struct {
 
 func startM2Daemon(t *testing.T) *m2Daemon {
 	t.Helper()
+	return startM2DaemonWith(t, nil)
+}
+
+// startM2DaemonWith 同 startM2Daemon，extra 里的顶层配置项覆盖默认配置。
+func startM2DaemonWith(t *testing.T, extra map[string]any) *m2Daemon {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("需要 root 创建测试 cgroup")
 	}
@@ -109,6 +115,9 @@ func startM2Daemon(t *testing.T) *m2Daemon {
 				"name": "mock", "base_url": "http://127.0.0.1:1/v1", "model": "mock",
 			}},
 		},
+	}
+	for k, v := range extra {
+		cfg[k] = v
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
