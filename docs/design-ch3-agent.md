@@ -1,10 +1,10 @@
 # 第 3 章 Agent 抽象与生命周期
 
-> 初稿由安南代写（12.10），依据仓库代码和验收记录，待刘金河审改。
+> 初稿由安南代写（12.10），依据仓库代码和验收记录；刘金河 12.11 在 #13 里逐条确认，12.16 起 A 线由安南接管后定稿。
 > 对应评分：设计创新（统一抽象）、功能完整性。对应赛题要求第二条：“设计统一的 Agent 执行抽象模型，明确其生命周期管理、状态转换及与操作系统资源之间的关系”。
 > 代码：`internal/acb`（ACB 与状态机）、`internal/lifecycle`（生命周期）、`internal/lifecycle/supervisor`（监督树）、`internal/cgroup`（cgroup v2 封装）、`internal/store`（SQLite）、`cmd/tianshud/main.go`（组装与崩溃恢复）。
 > 记录：`docs/notes/w2-runtime-verification.md`、`docs/notes/a-line-closeout.md`、`docs/notes/2026-12-13-功能冻结检查.md`；接口冻结见 `docs/decisions.md` 2026-12-03 条。
-> 标【待负责人确认】的是代码和规划书不一致、需要刘金河说明取舍的地方。
+> 迁移的逐条说明、受控例外和内核缺陷的定位过程移到了 `docs/notes/2026-12-16-第3章明细.md`。
 
 ## 3.1 问题：框架里的 Agent 在内核眼里不存在
 
@@ -50,11 +50,11 @@ ACB 是三条线共用的数据结构：调度器写 `priority` 和 `quota`，�
 - **`cmdline`**：监督者重启一个崩溃的 Agent、守护进程重启后收养 Agent，都需要知道“当初跑的是什么命令”。规划书的 ACB 里没有这一项，没有它就只能重启“空壳”。
 - **`workdir`**：场景一里 Agent 不知道被修的库在哪，路径由 `POST /v1/tasks` 的 `workdir` 告诉 tianshud，子 Agent 继承父 Agent 的（`docs/decisions.md` 2026-11-29 场景一条）。重启时要回到同一个目录。
 
-【待负责人确认】三方签核还没做（`docs/decisions.md`「待定」第一项）。
+三方签核：刘金河 12.11、安南 12.16 签了「同意」；王浩没有回复，12.16 起 B 线由安南接管，接口按冻结基线不变（`docs/notes/2026-12-11-接口冻结签核.md`）。
 
 ### 3.2.3 两个保留字段的现状
 
-`ctx_view` 和 `mailbox` 在冻结的接口里，但当前实现没有填写：上下文管理器和通信总线都直接以 Agent ID 为键找视图和信箱（`ctxmgr.ViewOf(id)`、`MemBus.mailbox(id)`），一个 Agent 只有一个视图、一个信箱，不需要额外的间接层。字段保留下来，是为以后一个 Agent 持有多个视图、或者几个 Agent 共用一个信箱留口子。【待负责人确认】是否在文档里就这样说明，还是在 Spawn 时把这两个字段填成 Agent ID。
+`ctx_view` 和 `mailbox` 在冻结的接口里，但当前实现没有填写：上下文管理器和通信总线都直接以 Agent ID 为键找视图和信箱（`ctxmgr.ViewOf(id)`、`MemBus.mailbox(id)`），一个 Agent 只有一个视图、一个信箱，不需要额外的间接层。字段保留下来，是为以后一个 Agent 持有多个视图、或者几个 Agent 共用一个信箱留口子，当前不填。**不在 Spawn 时填成 Agent ID**：两个字段至今没有任何消费者，填进去等于给它们一个冻结前没人验证过的语义，以后想改还得改 ACB（12.11 刘金河确认）。
 
 ## 3.3 和内核对象的对应
 
@@ -74,14 +74,14 @@ ACB 是三条线共用的数据结构：调度器写 `priority` 和 `quota`，�
 | OOM 判定 | `memory.events` 的 `oom_kill` | 退出监视、每秒采样 | 按进程代际比较增量（3.4.3 节） |
 | 挂起、恢复 | `cgroup.freeze` 写 1 或 0，轮询 `cgroup.events` 的 `frozen` 确认生效 | 生命周期 | 照做；2 秒内不生效报错 |
 | 终止 | `cgroup.kill` 写 1，一次杀掉整棵子树 | 生命周期 | 照做；文件不存在（5.14 以前的内核）时逐个 SIGKILL |
-| 工具调用 | 每次调用一个专用 cgroup | 沙箱管理 | 规划书是 `a-<id>/tc-<n>/`；实现放在 `tianshu/tools/` 或 `tianshu/calls/` 下，不嵌在 Agent 的 cgroup 里【待负责人确认原因，第 5 章同步】 |
+| 工具调用 | 每次调用一个专用 cgroup `tianshu/calls/<call>` | 沙箱管理 | 规划书是 `a-<id>/tc-<n>/`；实现不嵌在 Agent 的 cgroup 里，且只在 root 并接上 eBPF 时才建（`cmd/tianshud/trace.go`）。分开是为了让 eBPF 单独认领这次调用，Agent 的冻结和统计也只覆盖 Agent 自己 |
 | `sandbox` | L1 是 bubblewrap 进程，L3 是 Firecracker 进程和它的 API socket | 沙箱管理 | 见第 5 章 |
 
 几个实现上的决定：
 
 - **进程出生就在 cgroup 里。** `Spawn` 打开 Agent 的 cgroup 目录，用 Go 1.22 的 `SysProcAttr.UseCgroupFD`（内核的 `clone3(CLONE_INTO_CGROUP)`）启动进程。**反例**：先启动进程再把 PID 写进 `cgroup.procs`（规划书的退路）会有一个窗口期，进程在 cgroup 外面；如果它在这个窗口里 fork，子进程就永远在 cgroup 外面，挂起和终止都会漏掉它。
 - **控制器要在两层都打开。** 启动时在 `/sys/fs/cgroup` 和 `/sys/fs/cgroup/tianshu` 两级的 `cgroup.subtree_control` 都补上 `+cpu +memory +pids`。只开一层时，子组里的 `cpu.weight` 等接口文件被内核置成不可访问，打开时报 `EACCES`，看起来像文件权限问题，其实是控制器没开（`internal/cgroup/cgroup.go` 注释里记的实测教训）。
-- **环境变量给 Agent 自己的 ID。** 进程环境里有 `TIANSHU_AGENT_ID`，socket 路径 `TIANSHU_SOCK` 从 tianshud 继承，SDK 据此连接（规划书 3.4 节；!15 补上）。
+- **环境变量给 Agent 自己的 ID。** 进程环境里有 `TIANSHU_AGENT_ID`；socket 路径 `TIANSHU_SOCK` 由 `Spawn`、`Restart` 显式写成 tianshud 实际监听的路径，不再依赖守护进程自己的环境（!76），SDK 据此连接。
 - **身份靠内核，不靠自报。** tianshud 在 Unix socket 上用 `SO_PEERCRED` 取调用方的 PID，再读 `/proc/<pid>/cgroup`。Agent 发来的请求必须同时满足：请求头 `X-Agent-Id` 等于路径里的 Agent，调用进程所在的 cgroup 等于这个 Agent 的 `cgroup`，并且 Agent 没有退出（`internal/api/tool.go` 的 `callerAgent`）。**反例**：只信请求里写的 Agent ID，一个被提示词注入控制的 Agent 就能冒充别人调工具、收别人的信。
 
 ## 3.4 状态机
@@ -128,17 +128,9 @@ stateDiagram-v2
 
 ### 3.4.2 唯一的修改入口
 
-所有状态修改都经过 `Transit(id, to, reason)`：先用 `CanTransit` 查表，再往 `transitions` 表追加一行（从哪个状态、到哪个状态、原因、时刻），再写 ACB，最后唤醒等在这个 Agent 上的 `Wait` 长轮询。不允许任何模块直接改 `state`。
+所有状态修改都经过 `Transit(id, to, reason)`：先用 `CanTransit` 查表，再往 `transitions` 表追加一行（从哪个状态、到哪个状态、原因、时刻），再写 ACB，最后唤醒等在这个 Agent 上的 `Wait` 长轮询。不允许任何模块直接改 `state`；三处受控的例外（强制终止、守护进程重启后的 orphan、收养的 Agent）写在 `transitLocked` 里，逐条见明细。
 
 **为什么这么严**：第 5 章的故障恢复和第 8 章的审计都假设“状态变化都有记录”。如果某个模块绕过 `Transit` 直接改状态，崩溃恢复时库里的状态和实际不符，审计链上也少一环。`GET /v1/agents/{id}/transitions` 能列出一个 Agent 的全部迁移，观测面板和排错都用它。
-
-有三处受控的例外，都写在 `transitLocked` 里：
-
-| 例外 | 为什么 |
-|---|---|
-| 原因为 `killed` 或 `timeout` 时，任何非终态都能到 EXITED | 表里 ACTING 没有到 EXITED 的边，但 `tsctl kill` 和任务超时不能因此杀不掉 |
-| 原因为 `orphan` 时，任何非 EXITED 状态都能到 FAILED | 守护进程重启后发现进程已经不在了（3.7 节），库里记的状态是什么都得认 |
-| 被收养的 Agent 可以直接到 EXITED | 收养的进程不是当前 tianshud 的子进程，拿不到中间状态 |
 
 ### 3.4.3 每个迁移由谁触发
 
@@ -155,15 +147,12 @@ stateDiagram-v2
 | → EXITED（done） | 进程以 0 退出 | 补读 `memory.peak`，记退出码 | `lifecycle.watch` |
 | → FAILED（crash/oom） | 进程非 0 退出 | 比较 OOM 计数判断原因，异步通知监督者 | `lifecycle.watch` |
 | → EXITED（killed/timeout） | 用户、任务超时 | 写 `cgroup.kill`，等退出监视收尸后改状态 | `lifecycle.Kill` |
-| FAILED → READY | 监督者 | 回到检查点步号，退避后用原命令重启 | `lifecycle.Restart` |
+| → FAILED（hang） | cgroup 被外部冻结；或开了 `hang_timeout_s` 后，Agent 活着、没有在途的接口请求、超时也没用过 CPU | 交监督者，和崩溃一样处理 | `lifecycle.UpdateUsage` |
+| FAILED → READY | 监督者 | 回到检查点步号，退避后用原命令重启；崩溃时手上没确认的消息放回信箱 | `lifecycle.Restart` |
 
-【待负责人确认】**ACTING 目前没有人写。** 工具调用接口（`internal/api/tool.go`）只记工具调用次数，不把 Agent 迁到 ACTING，所以观测面板上 Agent 在跑工具时仍显示 THINKING。规划书表 3.2 里 THINKING → ACTING 由“收到工具调用请求”触发、ACTING → THINKING 由“工具结束”触发。要补的话是工具调用接口前后各一次 `Transit`，但要处理“工具执行时 Agent 并发发模型请求”的情况。设计文档里是如实写成局限，还是 12.13 前补上，请负责人定。
+**ACTING 目前没有人写**，按局限处理。工具调用接口（`internal/api/tool.go`）只记工具调用次数，不把 Agent 迁到 ACTING，工具执行期间状态停在 THINKING，阶段区分靠工具事件和任务树。规划书表 3.2 里 THINKING → ACTING 由“收到工具调用请求”触发；要补就得在工具调用接口前后各迁移一次，并处理“工具执行时 Agent 并发发模型请求”的状态竞争，冻结后动生命周期不划算（12.11 刘金河、12.16 安南定）。
 
-### 3.4.4 两个细节：OOM 归因和进程代际
-
-**OOM 归因按增量。** `memory.events` 里的 `oom_kill` 是累计值，同一个 cgroup 重启过的 Agent，以前的 OOM 也在里面。`Spawn` 和 `Restart` 启动进程前记下当时的计数作为基线，进程非 0 退出时只有计数比基线大才判为 `oom`，否则是 `crash`。**反例**：直接看计数是否大于 0，一个曾经 OOM 过、后来因为别的原因崩溃的 Agent 会被一直判成 OOM，第 5 章的故障分类就错了。已有验证：工具专属 cgroup 内存超限时计数增量为 1，手动 kill 时为 0（!18，表 10.8）。
-
-**进程代际。** 每次启动（`Spawn`、`Restart`）把这个 Agent 的代数加一，退出监视协程带着自己的代数，收尸时代数对不上就直接丢弃结果。**反例**：没有代数时，监督者刚重启的新进程会被旧进程迟到的退出结果标成 FAILED。
+两个细节放在明细里：OOM 按本代进程的 `oom_kill` 增量归因，退出监视带进程代数、迟到的旧结果直接丢弃（`docs/notes/2026-12-16-第3章明细.md`）。
 
 ## 3.5 派生子 Agent
 
@@ -194,7 +183,7 @@ stateDiagram-v2
 - **窗口内次数**：同一个 Agent 在 60 秒窗口内失败超过 3 次（也就是重启 3 次都没救活）就不再重启，标为 EXITED，原因保留为 `crash` 或 `oom`。窗口外的旧失败不算，一个偶尔崩一次的长寿 Agent 不会因为累计次数被判死。`restarts` 字段另记累计次数，供观测和退出记录用。
 - **指数退避**：每次重启前等 1、2、4 秒，最多 8 秒。
 
-【待负责人确认】规划书写的缺省窗口是 5 分钟，代码注释说 PDF 原文这里识别有损、按“3 次 / 60 秒”实现并在冻结前群里确认过。文档以代码为准，请负责人确认这句表述。
+规划书 PDF 这里的窗口识别有损，实现按“3 次 / 60 秒”：`supervisor.go` 的缺省窗口是一分钟，`cmd/tianshud` 传入上限 3（12.11 刘金河确认）。
 
 ### 3.6.2 算法
 
@@ -205,34 +194,19 @@ stateDiagram-v2
 3. 否则确定受害者：`one_for_one` 只有它自己，`rest_for_one` 再加上晚创建的兄弟；
 4. 对每个受害者：兄弟先 `Kill`；把 ACB 的 `step` 回退到最近检查点的步号（没有检查点就是 0）；退避；用原命令在同一个 ACB、同一个 cgroup 下重启。重启失败就标为 EXITED（crash），不再循环。
 
-两个实现上的坑，都写在代码注释里：
-
-- **失败者本身不能再 Kill。** 它已经是 FAILED、进程已死；再走 `Kill` 会把退出原因覆盖成 `killed`，`escalate` 时原来的 `crash` 写不进去。所以只 Kill 还活着的兄弟。
-- **空组不写 `cgroup.kill`。** `Restart` 原来总是先写 `cgroup.kill` 清残留。崩溃重启时组已经空了，这一写会让内核递增一个杀进程序号，和紧接着的 `clone3(CLONE_INTO_CGROUP)` 撞上，新进程一出生就被 SIGKILL（`TestOneForOne` 实测重启后的进程退出码为 -1）。现在只在组里还有进程时才写，并且等被杀进程全部退出再启动新进程。
-
 ### 3.6.3 验证和现状
 
 - 一个不停 `exit 1` 的 Agent 被重启 3 次后停止、显示 EXITED（crash），旁边的 Agent 不受影响：功能冻结检查第 3-4 项，12.10 openEuler 上通过（`docs/notes/2026-12-13-功能冻结检查.md`）。
 - 重启前把最近检查点的步号写回 ACB、兄弟按 `rest_for_one` 一起重启、超过上限后上报：`TestCheckpointSiblingsAndEscalation`、`TestEscalateAfterMaxRestarts`；一次崩溃只恢复一次：`TestOneForOneRecoversOnce`；OOM 之后再崩溃按增量归因：`TestFaultOOMThenCrash`（见 `docs/notes/w2-runtime-verification.md`，!19）。
 - 12.07 root 复验监督树包覆盖率 79.7%（`docs/notes/a-line-closeout.md`）。
 
-【待负责人确认】**策略目前都是缺省的 `one_for_one`。** `SetStrategy` 已经实现并有测试，但还没有调用方：任务定义和 `POST /v1/agents` 里没有写策略的字段。`escalate` 向上只冒泡一层（代码注释：“完整冒泡树在第 2 周与 bus/events 一起接”）。另外，回到检查点目前只回退 ACB 的步号，上下文视图和工作目录的回滚由第 5、6 章的检查点负责，两边怎么接在第 5 章写。
+- 12.16 补上两处恢复缺口：Agent 处理消息时崩溃，重启后手上那条没确认的消息放回信箱，新一代照样收到（!96，`TestInflightMessageSurvivesCrash`）；进程活着、没被冻结却长时间没有进展的 Agent 按 hang 重启，长轮询收信、等模型、等工具的不会被误判（!99，`TestStalledAgentIsRestarted`）。两条都在 openEuler 上通过。
+
+**按代码现状**：策略都是缺省的 `one_for_one`，`SetStrategy` 只有测试在调，任务定义和 `POST /v1/agents` 里没有写策略的字段；`escalate` 只把失败报给父 Agent 一层，不继续往上冒泡；回到检查点只回退 ACB 的步号，上下文视图和工作目录的回滚由第 5、6 章的检查点负责（5.6 节）。
 
 ### 3.6.4 实测：内核 `kill_seq` 缺陷与规避
 
-M2 组合用例暴露了一个内核缺陷：Agent 被外部 `SIGKILL` 之后，监督者每次重启出来的进程都在 6 ms 内以
-`code=-1`（`signal: killed`）退出，而 `memory.events` 的 `oom_kill` 始终为 0，全程也只写过一次 `cgroup.kill`。
-
-根因在 6.18.48 的 cgroup 代码。`clone3(CLONE_INTO_CGROUP)` 时，`cgroup_css_set_fork()` 第 6738 行读
-`kill_seq`，但 `kargs->cgrp` 要到第 6803 行才赋值，于是读成**父组**的值；`cgroup_post_fork()`
-第 6937/6976 行却拿**目标组**的值来比。两个组都没被 kill 过时都是 0，相安无事；目标组一旦被
-`cgroup.kill` 写过（`kill_seq` 变 1），两者永久不等，之后 fork 进去的子进程都会被内核立刻 `SIGKILL`。
-
-规避办法：`Restart` 不沿用旧 cgroup，先 `Remove` 清空并删除、再 `Create` 重建，新组 `kill_seq` 归零，
-然后按 `ACB.Quota` 重填 `cpu.weight`、`memory.high/max`、`pids.max`。这同时覆盖了 `rest_for_one` 里
-"兄弟被 `Kill` 后再重启"的同一条路径。修复后 `TestM2CombinationFaultSupervision` 通过：kill → 重启 →
-外部冻结 → `FAILED(hang)` → 再重启，旁观者全程不受影响。定位过程见
-`docs/notes/2026-12-12-m2-combination-tests.md`。
+M2 组合用例暴露了一个内核缺陷：6.18.48 的 `clone3(CLONE_INTO_CGROUP)` 读 `kill_seq` 时读成了父组的值、比较时却用目标组的值，目标组一旦被 `cgroup.kill` 写过，之后 fork 进去的子进程都会被内核立刻杀掉。规避办法是 `Restart` 不沿用旧 cgroup，删掉重建、按 `ACB.Quota` 重填配额；修复后 `TestM2CombinationFaultSupervision`（kill → 重启 → 外部冻结 → hang → 再重启）通过。定位过程见明细和 `docs/notes/2026-12-12-m2-combination-tests.md`。
 
 ## 3.7 tianshud 自己崩了怎么办
 
@@ -266,25 +240,12 @@ tianshud 也会崩。因为每次状态迁移都先写 SQLite，重启后它可�
 
 ## 3.8 接口
 
-**表 3.5 生命周期相关接口**
-
-| 接口 | 作用 | `tsctl` |
-|---|---|---|
-| `POST /v1/agents` | 创建（带 `parent` 即派生），返回 ACB | `tsctl spawn` |
-| `GET /v1/agents`、`GET /v1/agents/{id}` | 列出、查看 ACB | `tsctl ps`、`tsctl tree`（画监督树） |
-| `POST /v1/agents/{id}/signal` | `suspend`、`resume`、`kill` | `tsctl suspend`、`resume`、`kill` |
-| `GET /v1/agents/{id}/wait` | 长轮询等到某个状态 | `tsctl wait` |
-| `GET /v1/agents/{id}/transitions` | 全部状态迁移记录 | — |
-| `POST /v1/tasks`、`GET /v1/tasks/{id}` | 提交任务、查看任务（调度见第 4 章） | `tsctl task-add`、`tsctl tasks` |
-
-root 调用方（`tsctl`、运维脚本）可以操作任何 Agent；Agent 进程只能以自己的身份调用（3.3 节）。
+生命周期相关的接口（创建和派生、列出、信号、`wait`、迁移记录、任务）和对应的 `tsctl` 命令见 `docs/api.md`。root 调用方可以操作任何 Agent，Agent 进程只能以自己的身份调用（3.3 节）。
 
 ## 3.9 局限性
 
 - **ACTING 状态没有记录**（3.4.3 节），观测面板分不出“在等模型”和“在跑工具”。
-- **“活着但没进展”检测不到**：3.6.3 的 hang 只认 `cgroup.freeze`（外部冻结、chaos 注入、PSI 挂起）。
-  进程还在跑、只是等不到消息或卡在死循环时，监督者看不出异常，只能靠任务的 `timeout_s` 兜底。
-  规划书想象的"按心跳/进度判定"尚未实现。
+- **无进展检测是粗判**：`hang_timeout_s` 按“没有接口请求、CPU 也没涨”判定，缺省配置关闭、开发配置设 60 秒。睡死、死等能发现；在死循环里空转的 Agent 一直在用 CPU，仍只能靠任务的 `timeout_s` 兜底。
 - **监督策略不可配置**，实际都是 `one_for_one`；`escalate` 只上报一层（3.6.3 节）。
 - **`ctx_view`、`mailbox` 两个字段没有填写**（3.2.3 节）。
 - **Agent 退出后不释放上下文视图**：生命周期模块还没有退出回调，`ctxmgr.Release` 接不上（6.10 节同一条）。
