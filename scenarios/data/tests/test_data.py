@@ -13,7 +13,7 @@ sys.path.insert(0, str(DATA))
 
 import gen_scripts  # noqa: E402
 from check import check_report, numbers  # noqa: E402
-from roles import MAX_SUBS, MIN_SUBS, ROLE_PROMPTS, parse_subquestions  # noqa: E402
+from roles import MAX_SUBS, MIN_SUBS, ROLE_PROMPTS, ROLE_TOOLS, parse_subquestions  # noqa: E402
 
 TASKS = sorted(p.name for p in (DATA / "tasks").iterdir())
 
@@ -59,3 +59,10 @@ def test_parse_subquestions():
 def test_role_markers():
     for role, prompt in ROLE_PROMPTS.items():
         assert prompt.startswith(f"【角色：{role}】")
+
+
+def test_roles_reading_files_can_page_in():
+    """会拿到大段工具结果的角色要能用 ctx_read：换出后存根让模型用它按行读（6.5 节；12.16 E2 data-002）。"""
+    for role, tools in ROLE_TOOLS.items():
+        if {"read_file", "bash"} & set(tools):
+            assert "ctx_read" in tools, role
