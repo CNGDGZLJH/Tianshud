@@ -23,7 +23,7 @@
 | 扩展点 | 接口 | 位置 |
 |---|---|---|
 | 内核调度落地 | `sched.Enforcer` | `internal/sched/enforcer.go` |
-| microVM 后端 | `sandbox.VMBackend` | `internal/sandbox/sandbox.go` |
+| microVM 后端 | `sandbox.VMBackend`（接口已定义，`VMPool` 还没接上） | `internal/sandbox/sandbox.go` |
 | 模型后端 | `gateway.Backend` | `internal/gateway/gateway.go` |
 | 上下文压缩策略 | `ctxmgr.Compressor` | `internal/ctxmgr/ctxmgr.go` |
 | 能力表 | `policies/*.yaml` 与 `policy.Checker` | `internal/policy/policy.go` |

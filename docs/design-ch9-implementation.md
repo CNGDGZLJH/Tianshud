@@ -200,7 +200,7 @@ openEuler 24.03 是 6.6 内核，没有 sched_ext（要 6.12 以上并打开 `CO
 | 扩展点 | 接口 | 位置 | 现有实现 |
 |---|---|---|---|
 | 内核调度落地 | `sched.Enforcer` | `internal/sched/enforcer.go` | `noop`、`cgroup`（`cpu.weight`、冻结）、sched_ext（写 `cg_class`） |
-| microVM 后端 | `sandbox.VMBackend` | `internal/sandbox/sandbox.go` | Firecracker（含快照池） |
+| microVM 后端 | `sandbox.VMBackend` | `internal/sandbox/sandbox.go` | 接口已定义，Firecracker 快照池 `VMPool`（`internal/sandbox/fcpool_linux.go`）还没接到这个接口上 |
 | 模型后端 | `gateway.Backend` | `internal/gateway/gateway.go` | OpenAI 兼容接口（vLLM、模拟服务） |
 | 上下文压缩策略 | `ctxmgr.Compressor` | `internal/ctxmgr/ctxmgr.go` | 算法 6.1 的四步（换出、丢思考、摘要、重置） |
 | 能力表 | `policies/*.yaml` 与 `policy.Checker` | `internal/policy/policy.go` | 五个角色的能力表，启动时校验 |
