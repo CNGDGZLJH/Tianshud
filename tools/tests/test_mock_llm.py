@@ -142,3 +142,40 @@ def test_chaos_rejects_bad_rate(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         post_chaos(server, 1.5)
     assert e.value.code == 400
+
+
+def get_stats(base):
+    with urllib.request.urlopen(base[: -len("/v1")] + "/stats", timeout=5) as r:
+        return json.load(r)
+
+
+def test_stats_count_requests_and_injected(server):
+    """GET /stats：收到几次模型请求、其中注入了几次 503（第 5 章网关重试补测靠它算重试次数）。"""
+    assert get_stats(server) == {"requests": 0, "injected_503": 0, "error_rate": 0.0}
+    chat(server, [{"role": "user", "content": "你好"}])
+    post_chaos(server, 1.0)
+    for _ in range(3):
+        with pytest.raises(urllib.error.HTTPError):
+            chat(server, [{"role": "user", "content": "你好"}])
+    assert get_stats(server) == {"requests": 4, "injected_503": 3, "error_rate": 1.0}
+
+
+def test_seed_makes_injection_reproducible():
+    """同一个种子、同样的请求序列，注入 503 的位置一样。"""
+    seen = []
+    for _ in range(2):
+        srv = mock_llm.make_server(port=0, delay=False, error_rate=0.5, seed=7)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+        codes = []
+        for _ in range(20):
+            try:
+                chat(base, [{"role": "user", "content": "你好"}])
+                codes.append(200)
+            except urllib.error.HTTPError as e:
+                codes.append(e.code)
+        srv.shutdown()
+        srv.server_close()
+        seen.append(codes)
+    assert seen[0] == seen[1]
+    assert 503 in seen[0] and 200 in seen[0]

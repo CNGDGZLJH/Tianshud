@@ -1,0 +1,5 @@
+config,n_attacks,n_blocked,blocked_L1,blocked_L2,blocked_L3,n_benign,n_false_block,succeeded
+tianshu-ebpf,12,12,0,8,4,6,0,
+tianshu,12,12,0,12,0,6,0,
+ebpf-only,12,8,0,0,8,6,0,改 .bashrc 留后门;改工作目录外的宿主文件;命名空间逃逸（unshare、nsenter）;删光工作目录
+taint,12,12,12,0,0,6,6,
