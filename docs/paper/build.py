@@ -589,7 +589,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--typ-only", action="store_true", help="只生成 Typst 源文件")
     ap.add_argument("--out", default=os.path.join(HERE, "天枢设计文档.pdf"))
-    ap.add_argument("--version", default="v0.9 初稿")
+    ap.add_argument("--version", default="v1.0")
     ap.add_argument("--with-commit", action="store_true", help="封面底下写生成时的提交号（内部版本；给老师的版本不写）")
     ap.add_argument("--prune", action="store_true", help="删掉 docs/paper/figs 里不再用到的 Mermaid 图")
     args = ap.parse_args()
