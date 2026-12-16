@@ -65,7 +65,7 @@ class Team:
         self.tag = task_tag(task_id)
         self.prompt = prompt
         self.agents = {
-            role: Agent(f"{role}-{task_id}", role, ROLE_PROMPTS[role], llm, workdir, ROLE_TOOLS[role])
+            role: Agent(f"{role}-{task_id}", role, ROLE_PROMPTS[role], llm, workdir, ROLE_TOOLS[role], task=task_id)
             for role in ("planner", "coder", "tester", "reviewer")
         }
         self.base: list[dict] = []  # Coder 第一次收到的 issue 和计划（天枢版的 base_refs）
@@ -137,10 +137,11 @@ def run(args, usage: Usage | None = None) -> dict:
     workroot = Path(args.workroot)
     workroot.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f"b0-{task['id']}-", dir=workroot))
-    work = tmp / "repo"
+    work = Path(args.repo) if args.repo else tmp / "repo"
     usage = usage or Usage()
     try:
-        swe_run.prepare(task, work)
+        if not args.repo:
+            swe_run.prepare(task, work)
         t0 = time.monotonic()
         llm = LLM(backend, usage, deadline=t0 + timeout)
         team = Team(task["id"], f"【任务：{task['id']}】\n{task['issue']}", llm, work)
@@ -196,6 +197,7 @@ def parse(argv=None):
     ap.add_argument("--timeout", type=float, default=0, help="最长跑多少秒（默认 task.json 的 timeout_s）")
     ap.add_argument("--workroot", default=str(Path(tempfile.gettempdir()) / "tianshu-b0"))
     ap.add_argument("--keep", action="store_true", help="保留工作目录")
+    ap.add_argument("--repo", default="", help="用已经准备好的库目录（不再复制、打 bug，也不删；实验 E4 的驱动用）")
     ap.add_argument("--header", action="store_true", help="先输出表头")
     ap.add_argument("-v", "--verbose", action="store_true", help="在标准错误上打印结论")
     return ap.parse_args(argv)

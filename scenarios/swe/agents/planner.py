@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+import faults
 from common import DONE, GIVE_UP, ROLE_PROMPTS, ROLE_TOOLS, exit_with, recv_until, send, task_tag, team_key, think
 
 import tianshu
@@ -22,6 +23,7 @@ def main() -> None:
     task = me.task()
     m = re.search(r"【任务：([^】]+)】", task.prompt)
     tid = m.group(1) if m else task.id
+    faults.bind("planner", tid)
 
     # 1. 读 issue、定位、写计划
     ctx = me.context()

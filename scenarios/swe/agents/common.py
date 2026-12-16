@@ -25,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # scenarios/，msg
 
 from msgcount import measure  # noqa: E402
 
+import faults  # noqa: E402  实验 E4 的故障注入，平时不起作用
+
 import tianshu  # noqa: E402
 from tianshu import DaemonNotImplementedError, TianshuError  # noqa: E402
 
@@ -133,6 +135,7 @@ def think(me: tianshu.Agent, ctx: tianshu.Context, tools: list[str]) -> tuple[st
     handles: list[str] = []
     failed_call, repeats = None, 0  # 上一次失败的 (工具名, 参数)；连续原样重发了几次
     for _ in range(MAX_STEPS):
+        faults.before_llm()  # 实验 E4：轮到计划里的故障就注入（没有故障计划时什么都不做）
         reply = me.llm(ctx, tools=tools)
         if reply.tool_call is None:
             return reply.text, handles
@@ -198,6 +201,7 @@ def worker(role: str, handle) -> None:
             return
         if not team:
             team = read_team(me, planner or msg.from_)
+            faults.bind(role, team["task"])
         ctx.append("user", msg.text)
         if msg.refs:
             ctx.map(msg.refs)  # 句柄传递：段映射进我的视图，正文不复制（7.2 节）
