@@ -1,7 +1,8 @@
 """E4 容错：故障概率 0、5%、10%、20% 下三档（天枢、B0、B0+重试）的成功率、恢复时间、爆炸半径（表 9.1）。
 
 上下两行是场景三（合成 DAG，30 个 Agent）和场景一（20 个修 bug 任务一起跑）；没有某个场景的数据就只画一行。
-档位从 config 列的前缀读（tianshu-、b0-、b0r-，bench/experiments/E4.yaml 的 grid）；12-04 的旧数据
+档位从 config 列的前缀读（tianshu-、b0-、b0r-，bench/experiments/E4.yaml 的 grid；fix- 是 A 线
+12-16 两处修复（在途消息重投、无进展挂死检测）合进 main 以后重跑的天枢一档，有它时修复前那条画浅色）；12-04 的旧数据
 config 只有 p0、p5……，按天枢算。横轴读 fault_prob（旧名 fault_p）。
   成功率：场景三是完成的节点 / 30，场景一是隐藏测试通过的任务 / 20（先按种子算，再对种子求均值和标准差）；
   恢复时间：天枢是 Agent 从 →FAILED 到被重启成 READY；B0+重试是进程退出到重新拉起；B0 不恢复，没有这条线；
@@ -13,13 +14,18 @@ import sys
 import plotkit as c
 
 EXP, NAME = "E4", "E4_recovery"
-ARMS = [("tianshu", "天枢", c.MAIN), ("b0r", "B0+重试", c.GRAYS[0]), ("b0", "B0", c.GRAYS[2])]
+ARMS = [
+    ("fix", "天枢（12-16 修复后）", c.MAIN),
+    ("tianshu", "天枢", c.MAIN_LIGHT),
+    ("b0r", "B0+重试", c.GRAYS[0]),
+    ("b0", "B0", c.GRAYS[2]),
+]
 SCENS = [("synth", "场景三（30 个 Agent）", "节点数（每次运行）"), ("swe", "场景一（20 个任务）", "任务数（每次运行）")]
 
 
 def arm_of(r):
     cfg = r.get("config", "")
-    for key in ("tianshu", "b0r", "b0"):
+    for key in ("fix", "tianshu", "b0r", "b0"):
         if cfg.startswith(key + "-"):
             return key
     return "tianshu"

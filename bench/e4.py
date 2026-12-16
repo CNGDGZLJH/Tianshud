@@ -156,19 +156,26 @@ def port_open(port: int) -> bool:
 
 
 def start_daemon(
-    out: Path, port: int, procs: list, extra_env: dict | None = None, workroot: Path | None = None
+    out: Path,
+    port: int,
+    procs: list,
+    extra_env: dict | None = None,
+    workroot: Path | None = None,
+    hang_timeout: int = 60,
 ) -> tuple[str, dict]:
     """起一个独立的 tianshud（自己的 socket、数据目录，模型后端指向 port 上的模拟服务），返回 (socket, 环境)。
 
     给了 workroot 时（场景一）以 configs/m1.yaml 为底：dev.yaml 里 coder、tester 的 bash 要在 L3 microVM 里跑，
     没配 L3 时「执行器未就绪」，场景一一律失败（同 bench/arm.py 的说明）；m1.yaml 用 M1 受限执行器。
+    hang_timeout 写成配置的 hang_timeout_s（无进展挂死检测，0 关闭）：dev.yaml 本来是 60，m1.yaml 没开，
+    两个场景统一用这里给的值。
     """
     sock = str(out / "d.sock")
     base = "m1.yaml" if workroot else "dev.yaml"
     cfg = (REPO / "configs" / base).read_text(encoding="utf-8")
     lines = []
     for line in cfg.splitlines():
-        if line.startswith("socket:"):
+        if line.startswith("socket:") or line.startswith("hang_timeout_s:"):
             continue
         if line.startswith("data_dir:"):
             line = f"data_dir: {out / 'data'}"
@@ -176,6 +183,7 @@ def start_daemon(
             line = f"m1_workroot: {workroot}"
         lines.append(line.replace("127.0.0.1:8900", f"127.0.0.1:{port}"))
     lines.insert(0, f"socket: {sock}")
+    lines.insert(1, f"hang_timeout_s: {hang_timeout}")
     (out / "config.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     env = {**os.environ, **(extra_env or {}), "TIANSHU_SOCK": sock}  # Agent 从 tianshud 的环境继承这些变量
     procs.append(
@@ -243,7 +251,7 @@ def run(a) -> dict:
     procs: list[subprocess.Popen] = []
     try:
         port = start_mock(out, procs)
-        sock, env = start_daemon(out, port, procs)
+        sock, env = start_daemon(out, port, procs, hang_timeout=a.hang_timeout)
         w = workload(a)
         wl = out / "workload.json"
         wl.write_text(gen.dumps(w), encoding="utf-8")
@@ -303,6 +311,9 @@ def main(argv=None) -> int:
     ap.add_argument("--scenario", default="synth", choices=["synth", "swe"], help="场景三（默认）或场景一")
     ap.add_argument("--retries", type=int, default=10, help="b0r 进程异常退出后最多整体重试几次")
     ap.add_argument("--tasks", default="", help="场景一只跑这几个任务（逗号分隔，默认全部 20 个）")
+    ap.add_argument(
+        "--hang-timeout", type=int, default=60, help="天枢一档的无进展挂死检测（秒，配置 hang_timeout_s），0 关闭"
+    )
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--run", type=int, default=0)
     ap.add_argument("--config", default="", help="写进 config 列的名字（默认 p<概率>）")

@@ -92,7 +92,9 @@ def run_tianshu(a, tasks: list[str], out: Path, plan_path: Path) -> list[dict]:
     procs: list[subprocess.Popen] = []
     try:
         port = e4.start_mock(out, procs, SCRIPTS)
-        sock, env = e4.start_daemon(out, port, procs, {faults.ENV: str(plan_path)}, workroot=out / "work")
+        sock, env = e4.start_daemon(
+            out, port, procs, {faults.ENV: str(plan_path)}, workroot=out / "work", hang_timeout=a.hang_timeout
+        )
         runners = {}
         for t in tasks:
             argv = [sys.executable, "scenarios/swe/run.py", "--task", t, "--sock", sock, "--timeout", str(a.timeout)]
