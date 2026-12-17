@@ -70,7 +70,7 @@
 - [ ] 全文统稿到正文 40–60 页，`make paper` 出 PDF；12.20 晚发给陈老师。（12.17：填入 E2 后正文 57 页（PDF 第 5–61 页），`make paper` 已出 PDF；发陈老师待做）
 - [x] PPT 换正式数据重新生成（`docs/slides`，venv `~/venvs/slides`）。（12.17 an/slides-p2；E2 页 12.17 !113 换成正式 E2）
 - [x] 演示视频、攻防视频的录制脚本（底稿在 `docs/defense-plan.md`）。（`docs/video`，视频已录，!107、!110）
-- [ ] 打 `v1.0` 标签；按 README 在干净的 openEuler 24.03 虚拟机里从零复现一遍，只修文档和脚本。
+- [x] 打 `v1.0` 标签；按 README 在干净的 openEuler 24.03 虚拟机里从零复现一遍，只修文档和脚本。（12.17：从零复现 `48a9967` 通过、修正进 !114；`v1.0` 打在 `195c554`，打之前在 oe 上冻结检查 17 项全 PASS；12.24 再按 README 用 `git checkout v1.0` 走一遍）
 
 ## 三、第 9 章验收标准
 
