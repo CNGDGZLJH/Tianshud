@@ -25,7 +25,9 @@ dnf -y -q --installroot="$root" --releasever="$(. /etc/os-release && echo "$VERS
 rm -rf "$root/var/cache/dnf" "$root/var/lib/dnf"
 
 version=$(git describe --always --dirty 2>/dev/null || echo dev)
-CGO_ENABLED=0 go build -trimpath -ldflags "-X tianshu/internal/version.Version=$version" -o "$root/sbin/tsagent" ./guest/tsagent
+# sudo 会把 PATH 重置成 secure_path，找不到另装的 Go；make rootfs 用 GO 传进来，直接运行时再找 /usr/local/go
+GO=${GO:-$(command -v go || echo /usr/local/go/bin/go)}
+CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-X tianshu/internal/version.Version=$version" -o "$root/sbin/tsagent" ./guest/tsagent
 mkdir -p "$root/work" "$root/tmp" "$root/proc" "$root/sys" "$root/dev" "$root/root"
 
 # 大小：内容的 1.2 倍再加 64 MB 余量

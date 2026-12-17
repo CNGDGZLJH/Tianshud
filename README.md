@@ -45,6 +45,8 @@ sudo curl --unix-socket /run/tianshu/tianshud.sock http://localhost/v1/agents
 
 下面的步骤在一台全新的 openEuler 24.03 LTS SP3 x86_64 上（物理机或 KVM 虚拟机均可，建议 8 核、12 GB 内存、60 GB 磁盘；要跑 L3 microVM 时虚拟机须打开嵌套虚拟化）从零到跑通全部验收，全程用 root。我们的正式数据就是在这样一台 KVM 虚拟机上出的（`docs/env.md`）。每一步后面写了预期结果，对不上时先看括号里的说明。
 
+官方虚拟机镜像（`openEuler-24.03-LTS-SP3-x86_64.qcow2.xz`）的磁盘只有 40 GB，root 默认密码是公开的 `openEuler12#$`。用它时先在宿主上 `qemu-img resize disk.qcow2 80G`，进虚拟机后 `echo ", +" | sfdisk --no-reread -N 2 /dev/vda && partx -u /dev/vda && resize2fs /dev/vda2` 扩好根分区；装上 SSH 公钥后把 `/etc/ssh/sshd_config` 的 `PasswordAuthentication` 改成 `no`。
+
 **1. 打开 cgroup v2**（openEuler 24.03 默认是 cgroup v1，天枢只支持 v2）
 
 ```bash
@@ -56,11 +58,13 @@ stat -fc %T /sys/fs/cgroup                   # 预期：cgroup2fs
 
 （官方虚拟机镜像在 QEMU 里是 BIOS 启动，读 `/boot/grub2/grub.cfg`；用 `grubby` 改的是 UEFI 那份，重启后不生效，见 `docs/notes/2026-11-18-openeuler-虚拟机.md`。）
 
-**2. 装依赖**（版本以 openEuler 24.03 SP3 官方源为准；官方源慢可以换成华为云镜像）
+**2. 装依赖**（版本以 openEuler 24.03 SP3 官方源为准；官方源慢时用第一行换成华为云镜像）
 
 ```bash
+sed -i "s#https://repo.openeuler.org/#https://mirrors.huaweicloud.com/openeuler/#g" /etc/yum.repos.d/openEuler.repo   # 可选
 dnf install -y git make gcc clang llvm bpftool libbpf-devel bubblewrap python3 python3-pip \
-    sqlite elfutils-libelf-devel zlib-devel e2fsprogs
+    sqlite elfutils-libelf-devel zlib-devel e2fsprogs tar google-noto-sans-cjk-sc-fonts
+# tar：官方镜像里没有，解压 Go 要用；中文字体：make plots 出图用，没有时图里的中文是方框
 # 发行版自带的 Go 是 1.21，低于 go.mod 要求的 1.26，另装一份
 curl -LO https://golang.google.cn/dl/go1.27.4.linux-amd64.tar.gz
 rm -rf /usr/local/go && tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
@@ -70,7 +74,7 @@ export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH   # 写进 ~/.bashrc
 **3. 取代码、体检、构建、单元测试**
 
 ```bash
-git clone <仓库地址> tianshu && cd tianshu && git checkout v1.0
+git clone https://gitlab.eduxiji.net/T2026105589913088/project3328599-425389.git tianshu && cd tianshu && git checkout v1.0
 bash scripts/env-check.sh    # 预期：cgroup v2、BTF、BPF LSM、/dev/kvm 通过；sched_ext、Landlock 缺失是正常的（6.6 内核）
 make setup                   # 建 .venv、装 Python 依赖（默认华为云 PyPI 镜像）、装 golangci-lint（GOPROXY 默认 goproxy.cn）
 make build                   # 预期：bin/ 下有 tianshud、tsctl、tsbpf、tsagent，eBPF 目标编进 bpf/build/

@@ -107,7 +107,7 @@ paper:  ## 把各章合成 PDF：docs/paper/天枢设计文档.pdf（要 typst�
 	$(PY) docs/paper/build.py $(if $(COMMIT),--with-commit)
 
 rootfs:  ## 构建 microVM 的只读根盘 run/rootfs.ext4（openEuler 上用 dnf，要 sudo；内核用 Firecracker CI 的 vmlinux，见 internal/sandbox/README.md）
-	sudo scripts/make-rootfs.sh run/rootfs.ext4
+	sudo env GO="$$(command -v $(GO))" scripts/make-rootfs.sh run/rootfs.ext4
 
 clean:  ## 删除编译产物和运行时文件
 	rm -rf $(BIN) run
