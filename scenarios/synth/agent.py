@@ -110,7 +110,11 @@ def fault_due(node_id: str, cfg: dict, workdir: Path | None = None) -> bool:
     fired = int(mark.read_text()) if mark.exists() else 0
     if limit and fired >= limit:
         return False
-    mark.write_text(str(fired + 1))
+    # 原子写：B0 的节点是同一进程里的线程，别的节点 os._exit 崩溃时这里可能正写到一半；
+    # 直接 write_text 会留下空文件，之后每次重试读它都报错，重试次数被白白用光（12-17 修）。
+    tmp = mark.with_name(f"{mark.name}.{os.getpid()}.tmp")
+    tmp.write_text(str(fired + 1))
+    os.replace(tmp, mark)
     return True
 
 

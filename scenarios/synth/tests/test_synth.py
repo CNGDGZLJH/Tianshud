@@ -179,3 +179,20 @@ def test_fault_fires_only_on_first_runs(tmp_path):
     assert agent.fault_due("n2", {"fault_repeat": 2}, tmp_path)
     assert not agent.fault_due("n2", {"fault_repeat": 2}, tmp_path)
     assert all(agent.fault_due("n3", {"fault_repeat": 0}, tmp_path) for _ in range(5))
+
+
+def test_fault_mark_survives_crash_mid_write(tmp_path, monkeypatch):
+    """B0 里别的节点 os._exit 时这里可能写到一半：计数文件不能被留成空的（12-17，B0 重试测试偶发失败的根因）。"""
+    assert agent.fault_due("n1", {"fault_repeat": 2}, tmp_path)
+
+    def torn(self, data, *a, **kw):  # 模拟写到一半进程没了：文件已截断，内容没写进去
+        open(self, "w").close()
+        raise SystemExit(1)
+
+    monkeypatch.setattr(Path, "write_text", torn)
+    with pytest.raises(SystemExit):
+        agent.fault_due("n1", {"fault_repeat": 2}, tmp_path)
+    monkeypatch.undo()
+    assert (tmp_path / ".synth-fault-n1").read_text() == "1"
+    assert agent.fault_due("n1", {"fault_repeat": 2}, tmp_path)  # 那次没注入成，这次照样注入
+    assert not agent.fault_due("n1", {"fault_repeat": 2}, tmp_path)
