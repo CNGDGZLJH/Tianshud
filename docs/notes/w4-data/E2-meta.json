@@ -1,0 +1,94 @@
+{
+  "experiment": {
+    "id": "E2",
+    "title": "上下文",
+    "owner": "安南",
+    "scenario": "swe, data",
+    "hypothesis": "引用共享、稳定前缀、换出压缩、缓存亲和逐项降低 token 和费用，不降低成功率",
+    "metrics": [
+      "tokens_prompt",
+      "tokens_cached",
+      "cost_cny",
+      "success"
+    ],
+    "runner": {
+      "cmd": [
+        "flock",
+        "-s",
+        "/root/oe-measure.lock",
+        "flock",
+        "/root/oe-daemon.lock",
+        ".venv/bin/python",
+        "bench/arm.py",
+        "--exp",
+        "E2",
+        "--task",
+        "{task}",
+        "--arm",
+        "{config}",
+        "--seed",
+        "{seed}",
+        "--run",
+        "{run}",
+        "--backend",
+        "vllm",
+        "--base-url",
+        "http://10.0.2.2:18000/v1",
+        "--header"
+      ],
+      "timeout_s": 2400
+    },
+    "grid": {
+      "B0": {},
+      "share": {},
+      "stable": {},
+      "swap": {},
+      "affinity": {}
+    },
+    "tasks": [
+      "humanize-001",
+      "humanize-002",
+      "toolz-001",
+      "toolz-002",
+      "inflection-001",
+      "data-001",
+      "data-002",
+      "data-003",
+      "data-004",
+      "data-005"
+    ],
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "machine": {
+    "git_commit": "ba5ad18",
+    "git_dirty": null,
+    "kernel": "6.6.0-132.0.0.111.oe2403sp3.x86_64",
+    "os": "openEuler 24.03 (LTS-SP3)",
+    "machine": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i5-12400F",
+    "cpu_count": 8,
+    "mem_gb": 11.4,
+    "cpu_governor": null,
+    "python": "3.11.6",
+    "hostname": "localhost.localdomain",
+    "time": "2026-12-16T23:03:53"
+  },
+  "quick": false,
+  "argv": [
+    "bench/run.py",
+    "--experiments",
+    "/root/e2-formal/exp",
+    "--exp",
+    "E2",
+    "--out",
+    "/root/e2-formal/results",
+    "--date",
+    "formal"
+  ]
+}

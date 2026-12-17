@@ -1,0 +1,9 @@
+scenario,config,pairs,prompt_ratio_median,prompt_ratio_mean,cost_ratio_median,fewer_prompt_than_b0,both_success,only_tianshu_success,only_b0_success,clean_pairs,clean_prompt_ratio_median,clean_prompt_ratio_mean
+swe,share,25,5.879,12.992,1.501,5,0,0,0,0,,
+swe,stable,25,5.879,17.458,1.501,5,0,0,0,0,,
+swe,swap,25,1.933,16.124,2.637,8,0,0,0,0,,
+swe,affinity,25,1.933,16.131,2.637,8,0,0,0,0,,
+data,share,25,1.004,1.003,1.003,0,20,0,0,20,1.004,1.004
+data,stable,25,1.004,1.003,1.005,0,20,0,0,20,1.004,1.004
+data,swap,25,1.004,0.767,1.005,10,15,0,5,15,1.004,1.005
+data,affinity,25,1.004,0.767,1.001,10,15,0,5,15,1.004,1.005
