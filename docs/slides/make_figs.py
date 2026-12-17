@@ -16,7 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Patch  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "figs"
@@ -167,21 +167,57 @@ def fig_routes() -> None:
 
 # ---------------------------------------------------------------- E2
 def fig_e2() -> None:
-    """E2 真模型复验（10.6 节，12.10，场景二 5 个任务，Qwen3-8B 关思考，旧口径评分）。"""
-    fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.8))
-    data = [("prompt token", 221_395, 151_391), ("输出 token", 17_485, 13_217)]
-    for ax, (name, b0, ts) in zip(axes, data, strict=False):
-        bars = ax.bar([0, 1], [b0, ts], color=[GREY, PRIMARY], width=0.6)
-        label_bars(ax, bars, "{:,.0f}")
-        ax.set_xticks([0, 1], ["B0（LangGraph）", "天枢"])
-        ax.set_yticks([])
-        ax.spines["left"].set_visible(False)
-        ax.set_ylim(0, b0 * 1.22)
-        ax.set_title(f"{name}（少 {1 - ts / b0:.0%}）", loc="left")
+    """E2 正式：docs/notes/w4-data/E2-summary.csv、E2-restart-split.csv（12-17，Qwen3-8B-AWQ，oe 虚拟机，表 10.3）。"""
+    summ = {(r["scenario"], r["config"]): r for r in read_csv(NOTES / "w4-data" / "E2-summary.csv") if "pairs" not in r}
+    split = read_csv(NOTES / "w4-data" / "E2-restart-split.csv")
+    arms = ["B0", "share", "stable", "swap", "affinity"]
+    names = ["B0", "共享", "+稳定\n前缀", "+换出", "+亲和"]
+    colors = [GREY] + [PRIMARY] * 4
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.6, 4.2))
+    xs = range(len(arms))
+    tot = [float(summ[("data", a)]["prompt_mean"]) / 1000 for a in arms]
+    bars = ax1.bar(xs, tot, color=colors, width=0.62)
+    for b, a in zip(bars, arms, strict=True):
+        r = summ[("data", a)]
+        ax1.annotate(
+            f"{b.get_height():.1f}K\n成功 {r['success']}/25",
+            (b.get_x() + b.get_width() / 2, b.get_height()),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            fontsize=10,
+            color=TEXT,
+        )
+    ax1.set_xticks(list(xs), names, fontsize=10)
+    ax1.set_ylim(0, max(tot) * 1.35)
+    ax1.set_yticks([])
+    ax1.spines["left"].set_visible(False)
+    ax1.set_title("场景二：每次运行的 prompt token", loc="left", fontsize=12)
+    first, extra = [], []
+    for a in arms:
+        if a == "B0":
+            first.append(float(summ[("swe", a)]["prompt_mean"]) / 1000)
+            extra.append(0.0)
+            continue
+        rows = [r for r in split if r["config"] == a and not r["task"].startswith("data")]
+        first.append(statistics.mean(int(r["prompt_gen1"]) for r in rows) / 1000)
+        extra.append(statistics.mean(int(r["prompt_after_restart"]) for r in rows) / 1000)
+    ax2.bar(xs, first, color=colors, width=0.62)
+    ax2.bar(xs, extra, bottom=first, color=GREY_LIGHT, width=0.62)
+    for x, f, e in zip(xs, first, extra, strict=True):
+        ax2.annotate(f"{f + e:.0f}K", (x, f + e), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=10)
+    ax2.set_xticks(list(xs), names, fontsize=10)
+    ax2.set_ylim(0, max(f + e for f, e in zip(first, extra, strict=True)) * 1.2)
+    ax2.set_yticks([])
+    ax2.spines["left"].set_visible(False)
+    handles = [Patch(color=PRIMARY, label="天枢首代（第一次重启前）"), Patch(color=GREY_LIGHT, label="重启以后")]
+    ax2.legend(handles=handles, loc="upper right", fontsize=9, frameon=False)
+    ax2.set_title("场景一：两边 0/25，重启放大 token", loc="left", fontsize=12)
     fig.text(
         0.01,
         -0.04,
-        "12.10 真模型复验：场景二 5 个任务合计，Qwen3-8B-AWQ 关思考（10.6 节）；正式 E2 待补",
+        "正式 E2：5 任务 × 5 种子 × 5 档，Qwen3-8B-AWQ 关思考、温度 0（种子几乎逐字重复），"
+        "openEuler 24.03 虚拟机（表 10.3）",
         fontsize=9.5,
         color=GREY_DARK,
     )
