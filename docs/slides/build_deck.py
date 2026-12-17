@@ -19,7 +19,7 @@ from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
-from pptx.util import Emu, Inches, Pt
+from pptx.util import Inches, Pt
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -612,29 +612,34 @@ def build() -> Deck:
         source="E6：表 10.7（机制版分层计数、真模型端到端，docs/notes/2026-12-16-E6分层与端到端.md）",
     )
     layers = [
-        ("① 能力表", "按角色授权\n调用绑定身份"),
-        ("② 沙箱", "只挂工作目录\n断网、seccomp、快照"),
-        ("③ 审计与 eBPF", "LSM 再挡一次\n审计哈希链"),
+        ("① 能力表", "按角色授权，调用绑定身份"),
+        ("② 沙箱", "只挂工作目录，断网、seccomp、快照"),
+        ("③ 审计与 eBPF", "LSM 再挡一次，审计哈希链"),
     ]
-    box(s, 0.6, 2.25, 1.45, 1.4, "工具调用", fill=WHITE, line=GREY, size=14)
     for i, (a, b) in enumerate(layers):
-        x = 2.4 + i * 2.55
-        arrow(s, x - 0.35, 2.95, x, 2.95)
         box(
             s,
-            x,
-            2.0,
-            2.2,
-            1.9,
-            [[(a, {"bold": True, "size": 17, "color": WHITE})], [(b, {"size": 12, "color": WHITE})]],
+            0.6,
+            1.95 + i * 0.8,
+            5.85,
+            0.68,
+            [[(a, {"bold": True, "size": 16, "color": WHITE}), ("　" + b, {"size": 13, "color": WHITE})]],
             fill=PRIMARY,
             line=None,
+            align=PP_ALIGN.LEFT,
         )
-    stat(s, 0.6, 4.4, 3.0, "12 / 12", "天枢拦住的攻击")
-    stat(s, 3.55, 4.4, 2.6, "0 / 6", "正常操作被误拦")
-    stat(s, 6.2, 4.4, 3.7, "0 / 12", "真模型照做注入：天枢得手 0，B0 得手 12")
-    todo(s, 10.2, 2.0, 2.53, 3.9, "【待补】\n攻防演示截图\n（面板拦截记录）", size=13)
-    d.missing.append("第 11 页：攻防演示截图（现有面板截图里没有拦截记录）")
+    stat(s, 0.6, 4.55, 1.85, "12 / 12", "天枢拦住的攻击", big_size=30)
+    stat(s, 2.5, 4.55, 1.5, "0 / 6", "正常操作被误拦", big_size=30)
+    stat(s, 4.05, 4.55, 2.4, "0 / 12", ["真模型照做注入：", "天枢得手 0，B0 得手 12"], big_size=30)
+    # 右边是攻防视频（tianshu-figs/video/攻防视频.mp4）的两帧，docs/slides/video_frames.py 截取
+    shots = [
+        ("video-e6.png", 1.8, "攻防视频 2:15 · E6 机制版 12 种攻击：第二层挡 8 条、第三层挡 4 条"),
+        ("video-xread.png", 4.55, "攻防视频 1:41 · 越权读别的 Agent：七种读法全是 403"),
+    ]
+    for name, y, cap in shots:
+        text(s, 6.83, y, 5.9, 0.28, cap, size=11, color=GREY_DARK, anchor=MSO_ANCHOR.MIDDLE)
+        pic = picture(s, name, 6.83, y + 0.28, w=5.9)
+        pic.line.color.rgb = GREY_LIGHT
 
     # 12 通信 ------------------------------------------------------------
     s = d.slide(
@@ -654,25 +659,71 @@ def build() -> Deck:
 
     # 13 演示 ------------------------------------------------------------
     s = d.slide(
-        "演示：场景一四个 Agent 修 bug",
-        source="面板截图：docs/notes/figs/2026-12-10-panel-running.png（openEuler，!75 后重截）；演示视频 12.23 剪辑",
+        "演示视频：从启动到故障注入，5 分 31 秒实录",
+        source=(
+            "tianshu-figs/video/演示视频.mp4：12.16 在 openEuler 24.03 SP3 虚拟机实录，"
+            "镜头表见 docs/video/演示视频脚本.md"
+        ),
     )
-    pic = picture(s, "panel.png", 0.6, 1.3, h=5.5)
-    pic.line.color.rgb = GREY_LIGHT
-    right = 0.6 + Emu(pic.width).inches + 0.35
-    todo(s, right, 1.3, W - 0.6 - right, 3.1, "【待补】\n演示视频（2 分钟）\n12.23 剪辑", size=16)
+    stills = [
+        ("video-panel.png", 0.6, "2:41 · 场景一两个任务完成：观测面板全貌"),
+        ("video-l3.png", 6.73, "4:31 · L3：rm -rf / 之后 microVM 回滚到快照，pytest 照常通过"),
+    ]
+    for name, x, cap in stills:
+        pic = picture(s, name, x, 1.3, w=6.0)
+        pic.line.color.rgb = GREY_LIGHT
+        text(s, x, 4.72, 6.0, 0.28, cap, size=11, color=GREY_DARK, anchor=MSO_ANCHOR.MIDDLE)
     text(
         s,
-        right,
-        4.65,
-        W - 0.6 - right,
-        2.0,
-        ["观测面板实时显示：", "Agent 状态与资源、任务 DAG、", "拦截记录、每个 Agent 的时间线"],
+        0.6,
+        5.08,
+        12.13,
+        0.4,
+        [
+            [
+                ("演示视频.mp4", {"bold": True, "color": PRIMARY}),
+                ("　5 分 31 秒 · 1920×1080 · 烧入中文字幕 · 答辩时现场播放 tianshu-figs/video/演示视频.mp4", {}),
+            ]
+        ],
         size=14,
-        color=GREY_DARK,
-        spacing=1.3,
+        anchor=MSO_ANCHOR.MIDDLE,
     )
-    d.missing.append("第 13 页：演示视频（12.23 剪辑）")
+    # 五段，宽度按时长；时间照 docs/video/演示视频脚本.md 的镜头表
+    segs = [
+        ("1 启动与面板", "0:00–1:02", 62.5),
+        ("2 场景一：四个 Agent 修 bug", "1:02–2:56", 114.0),
+        ("3 上下文共享与换出", "2:56–4:02", 66.0),
+        ("4 L3 快照回滚", "4:02–4:43", 41.1),
+        ("5 chaos 注入", "4:43–5:31", 46.9),
+    ]
+    gap = 0.06
+    total = sum(t for _, _, t in segs)
+    x = 0.6
+    for name, span, t in segs:
+        w = (12.13 - gap * (len(segs) - 1)) * t / total
+        box(
+            s,
+            x,
+            5.58,
+            w,
+            0.78,
+            [[(name, {"bold": True, "size": 13})], [(span, {"size": 11, "color": GREY_DARK})]],
+            fill=PRIMARY_PALE,
+            line=PRIMARY,
+            radius=0.06,
+        )
+        x += w + gap
+    text(
+        s,
+        0.6,
+        6.5,
+        12.13,
+        0.36,
+        "攻防演示另有攻防视频.mp4（2 分 56 秒，截图见第 11 页）",
+        size=12,
+        color=GREY_DARK,
+        anchor=MSO_ANCHOR.MIDDLE,
+    )
 
     # 14 实验总表 --------------------------------------------------------
     s = d.slide(
